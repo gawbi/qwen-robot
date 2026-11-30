@@ -1,0 +1,102 @@
+# 큐웬 로봇
+
+다시 학습하지 않고, 말 한마디로 규칙을 바꾸는 가정 돌봄 로봇팔.
+
+## 설치와 환경 점검 (M0)
+
+Ubuntu 24.04, x86_64 기준이다. 아래 순서대로 설치하고 마지막에 `python -m scripts.check_env` 하나로 확인한다. 대회 당일 키를 바꾼 뒤에도 같은 스크립트를 다시 돌린다.
+
+### 1. Python 환경과 LeRobot
+
+로봇 제어 코드가 LeRobot을 직접 불러야 하므로, 기체 설정에 쓰는 conda 환경 `lerobot`을 그대로 쓴다. LeRobot(0.6.2 편집 설치, 커밋 `8c920c42`), 팔로워 `rebot_b601_home_follower`, 리더 `so102_b601_leader` 설치와 보정은 [gawbi/single_rebot_lerobot](https://github.com/gawbi/single_rebot_lerobot) README를 따른다. LeRobot을 main 브랜치로 새로 설치하지 않는다. 그 저장소의 패치가 이 버전을 기준으로 만들어졌다.
+
+```bash
+conda activate lerobot
+# AutoRAG용 Node 24 이상. 시스템 Node(v22)는 건드리지 않는다.
+# 미리 확인해 보니 새 패키지 5개와 openssl 패치 업데이트만 생긴다.
+conda install -y -c conda-forge "nodejs>=24"
+```
+
+ROS 2를 source한 셸에서는 pytest가 ROS 플러그인을 불러와 실패한다. pytest 앞에 `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`을 붙인다.
+
+### 2. 프로젝트 의존성
+
+```bash
+pip install -r requirements.txt
+cp .env.example .env   # Qwen 키, base URL, 모델 이름을 채운다
+```
+
+모델 이름을 모르면 `.env`에 키와 base URL만 넣고 4번 점검을 먼저 돌린다. 설치 뒤에도 LeRobot이 그대로인지 4번 점검의 마지막 항목으로 확인한다. "Qwen 모델 목록" 항목이 쓸 수 있는 모델 후보를 보여 준다.
+
+### 3. AutoRAG Agent
+
+```bash
+npm install -g @autorag/librarian
+autorag --version
+autorag init --config ./autorag.json --search-paths ./docs --workspace .
+```
+
+`autorag.json`에 아래 세 항목을 넣는다. base URL과 모델 ID는 `.env` 값을 그대로 쓰고, 키는 환경변수 이름(`QWEN_API_KEY`)만 적는다. 환경마다 값이 다르므로 이 파일은 커밋하지 않는다(`.gitignore`).
+
+```json
+{
+  "model": {
+    "provider": "qwen",
+    "id": "QWEN_FLASH_MODEL 값",
+    "api": "openai-completions",
+    "baseUrl": "QWEN_BASE_URL 값",
+    "apiKeyEnv": "QWEN_API_KEY"
+  },
+  "jev": {
+    "backend": "sllm",
+    "sllm": { "model": { "provider": "qwen", "id": "QWEN_FLASH_MODEL 값", "api": "openai-completions", "baseUrl": "QWEN_BASE_URL 값", "apiKeyEnv": "QWEN_API_KEY" } }
+  },
+  "queryDecomposition": false
+}
+```
+
+- `jev`: AutoRAG는 판단 모델(Jev)을 끌 수 없다. `backend: "sllm"`으로 두면 Jev 서버 대신 위 Qwen 모델이 판단까지 맡는다.
+- `queryDecomposition: false`: 질문 나누기도 검색 모델(Qwen)이 하게 한다. 기본값은 OpenRouter 모델이다.
+
+```bash
+set -a; source .env; set +a      # autorag가 QWEN_API_KEY를 읽게 한다
+autorag setup                    # MinSync와 임베딩 준비 상태. 막힌 항목은 안내대로 조치
+autorag refresh                  # docs/ 색인. 모델 없이 돈다
+autorag health --json            # Qwen 연결과 실제 응답 확인
+autorag search "잡기 방식은 몇 가지인가요?" --json
+autorag lite retrieve "잡기 방식은 몇 가지인가요?" --top-k 5 --json   # 모델 없이 검색만 (Lite)
+```
+
+- 처음 `refresh`할 때 임베딩 모델(Qwen3-Embedding-0.6B)을 내려받는다. 대회장 네트워크를 믿지 말고 미리 해 둔다.
+- `autorag health`가 Qwen 연결에서 계속 실패하면 `.env`의 `AUTORAG_MODE`를 `lite`로 두고, 검색은 Lite로 하고 판단은 우리 서버의 Qwen이 한다.
+
+### 4. 점검 순서
+
+```bash
+python -m scripts.check_env            # Qwen VL은 단색 그림으로 확인
+python -m scripts.check_env --camera   # 카메라 사진으로 확인
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest tests -q
+```
+
+`check_env`는 아래 순서로 확인하고, 실패한 항목은 이유를 보여 준다.
+
+| 순서 | 항목 | 실패하면 |
+|---|---|---|
+| 1 | `.env` 값 | 비어 있으면 Qwen 점검은 건너뛴다. |
+| 2 | Qwen 모델 목록 | 모델 ID가 목록에 없으면 후보를 보여 준다. 그중에서 골라 `.env`를 고친다. |
+| 3 | Qwen 대화 (FLASH) | 키, base URL, 리전이 맞는지 본다. |
+| 4 | Qwen 계획 스키마 (PLAN) | `docs/actions.md` 스키마로 JSON Schema 모드를 실제로 호출한다. 400 오류면 모델이 Schema 모드를 지원하는지 확인하고, 안 되면 `QWEN_JSON_MODE=json_object`로 바꾼다. |
+| 5 | Qwen-VL | VL 모델 ID와 이미지 입력 확인. |
+| 6 | Node.js | 24 이상인지 확인한다. 아니면 1번의 conda 설치를 다시 확인한다. |
+| 7 | AutoRAG | `AUTORAG_MODE`가 `agent`면 `autorag health`, `lite`면 `autorag lite status`까지 확인한다. |
+| 8 | LeRobot reBot | `lerobot`, `motorbridge`, `lerobot_robot_dual_rebot`, `lerobot_robot_rebot_home` 설치 확인. |
+
+Qwen을 먼저 보는 이유가 있다. 키의 리전에 따라 JSON Schema 모드를 쓸 수 있는지가 갈리고, 그 결과에 따라 계획기 구현이 달라진다. 2026-11 문서 기준으로 JSON Schema 모드는 qwen4-max, Qwen3.7-Plus, Qwen3.7/3.8-Flash 계열 등 일부 모델만 지원하고, 싱가포르 리전은 아직 지원하지 않는다.
+
+### 5. 로봇 연결 확인 (기체를 연결했을 때)
+
+포트 확인, 보정(`calib_web.py`), 텔레옵은 [gawbi/single_rebot_lerobot](https://github.com/gawbi/single_rebot_lerobot) README 순서대로 한다. 이 프로젝트에서 따로 챙길 것은 아래와 같다.
+
+- `ls /dev/serial/by-id/`로 찾은 경로를 `.env`의 `ROBOT_PORT`, `LEADER_PORT`에 넣는다.
+- `--robot.max_relative_target`은 쓰지 않는다. MIT 모드에서 힘까지 묶여 wrist_flex가 내려가지 않는다. 이동 속도 상한은 `robot.py`가 자세 사이를 `ROBOT_MAX_SPEED_DEG_S` 이하로 나눠 보내는 방식으로 건다(M4).
+- 위 카메라 번호는 `v4l2-ctl --list-devices`(`sudo apt install v4l-utils`)로 확인해 `CAMERA_INDEX`에 넣는다. 내장 카메라가 0번이다.
