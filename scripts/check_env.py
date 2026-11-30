@@ -65,7 +65,7 @@ def check_plan(client):
             # json_object 모드는 프롬프트에 'JSON'이라는 말이 있어야 한다
             {"role": "system", "content": "너는 로봇 계획기다. 계획을 JSON으로 답한다. 스키마: "
              + json.dumps(schema, ensure_ascii=False)},
-            {"role": "user", "content": "S1에 있는 obj_sample_a(잡기 방식 grasp_medium)를 basket_red로 옮겨. "
+            {"role": "user", "content": "person_a에게 S1에 있는 obj_sample_a(잡기 방식 grasp_medium)를 basket_red로 줘. "
              "근거 문서는 rules/house_sample.md야."},
         ],
         response_format=fmt,

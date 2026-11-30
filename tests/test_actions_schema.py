@@ -40,8 +40,9 @@ def test_examples_match_schema():
 
 def test_schema_rejects_unknown_places():
     schema = load_plan_schema()
-    for to in ("basket_green", "S4"):
-        bad = {"steps": [{"action": "move", "object": "obj_a", "from": "S1", "reason": "x",
+    # 칸(S2)은 이제 놓는 곳이 아니다
+    for to in ("basket_green", "S2"):
+        bad = {"person": "person_a", "steps": [{"action": "move", "object": "obj_a", "from": "S1", "reason": "x",
                           "to": to, "grasp": "grasp_medium", "sources": ["rules/house_a.md"]}],
                "message": "x"}
         try:

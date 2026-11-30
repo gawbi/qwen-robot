@@ -6,18 +6,19 @@
 
 | 종류 | ID | 설명 |
 |---|---|---|
-| 트레이 칸 | `S1`, `S2`, `S3` (3×1) | 칸 하나에 물체 1개만 들어간다. |
-| 빨간 바구니 | `basket_red` | 물체를 여러 개 넣을 수 있다. |
-| 파란 바구니 | `basket_blue` | 물체를 여러 개 넣을 수 있다. |
+| 트레이 칸 | `S1`, `S2`, `S3` (3×1) | 물체의 기본 자리. 칸 하나에 물체 1개만 들어간다. |
+| 빨간 바구니 | `basket_red` | 왼쪽. 물체를 여러 개 넣을 수 있다. |
+| 파란 바구니 | `basket_blue` | 오른쪽. 물체를 여러 개 넣을 수 있다. |
 
-- 칸 번호를 매기는 순서는 트레이를 판에 고정한 뒤 정한다. [미정: 칸 번호 순서]
-- 바구니는 놓는 곳으로만 쓴다. 바구니 안에서 물체를 집는 동작은 없다. 위 카메라로는 바구니 안 물체의 위치를 정확히 알 수 없기 때문이다.
+- 왼쪽, 오른쪽, 칸 번호는 말하는 사람이 로봇을 마주 본 기준이다. 카메라 화면도 같은 방향으로 맞춘다. 칸 번호는 왼쪽부터 S1, S2, S3이다.
+- 어느 바구니가 누구 것인지는 집안 규칙 문서에 적는다.
+- 로봇은 칸에서 집어 바구니에 놓기만 한다. 바구니 안에서 물체를 집는 동작은 없다. 위 카메라로는 바구니 안 물체의 위치를 정확히 알 수 없기 때문이다. 다 쓴 물체는 사람이 기본 자리에 돌려놓는다.
 
 ## 동작 목록
 
 | 동작 | 계획에 쓸 수 있나 | 하는 일 |
 |---|---|---|
-| `move` | 쓸 수 있다 | 칸에 있는 물체 하나를 집어 다른 칸이나 바구니에 놓는다. |
+| `move` | 쓸 수 있다 | 칸에 있는 물체 하나를 집어 바구니에 놓는다. |
 | `home` | 쓸 수 없다 | 팔을 기본 자세로 돌린다. 계획을 다 실행하면 로봇 코드가 알아서 부른다. |
 | `stop` | 쓸 수 없다 | 그 자리에서 바로 멈춘다. "멈춰" 같은 정지 명령이 오면 서버가 검색과 계획을 건너뛰고 바로 부른다. |
 
@@ -28,7 +29,7 @@
 | `object` | `obj_xxx` | 옮길 물체. `docs/objects/`에 카드가 있는 물체만 쓴다. |
 | `from` | `S1`~`S3` | 물체가 지금 있는 칸. |
 | `reason` | 문장 하나 | 이렇게 옮기는 이유. 화면에 근거로 보여 준다. |
-| `to` | `S1`~`S3`, `basket_red`, `basket_blue` | 물체를 놓을 칸이나 바구니. |
+| `to` | `basket_red`, `basket_blue` | 물체를 놓을 바구니. 계획의 `person`이 받는 바구니여야 한다. |
 | `grasp` | `grasp_xxx` | 잡기 방식. 물체 카드에 적힌 값을 그대로 쓴다. |
 | `sources` | 문서 경로 목록 | 이유의 근거가 된 문서. 예: `rules/house_xxx.md`, `objects/obj_xxx.md` |
 
@@ -37,10 +38,9 @@ move 한 번은 로봇에서 아래 순서로 실행된다. 자세는 모두 리
 1. `from` 칸 위 자세로 간다.
 2. 그리퍼를 `grasp`의 벌림 폭으로 연다.
 3. `from` 칸의 집기 자세로 내려가 그리퍼를 닫고, 다시 칸 위 자세로 올라간다.
-4. `to`가 칸이면 그 칸 위 자세를 거쳐 집기 자세 높이까지 내려가고, 바구니면 바구니 위 자세로 간다.
-5. 그리퍼를 열어 놓고, 위 자세로 돌아온다.
+4. `to` 바구니 위 자세로 가서 그리퍼를 연다.
 
-그래서 기록할 자세는 기본 자세 1개, 칸마다 2개(위, 집기·놓기), 바구니마다 1개(위)다. 칸 3개, 바구니 2개이므로 모두 9개다.
+그래서 기록할 자세는 기본 자세 1개, 칸마다 2개(위, 집기), 바구니마다 1개(위)다. 칸 3개, 바구니 2개이므로 모두 9개다.
 
 ## 잡기 방식
 
@@ -62,20 +62,21 @@ move 한 번은 로봇에서 아래 순서로 실행된다. 자세는 모두 리
 
 1. 계획 JSON이 이 문서의 스키마에 맞아야 한다.
 2. `object`는 `docs/objects/`에 카드가 있는 물체여야 한다. 카드가 없는 물체는 계획에 넣지 않는다. 그런 물체가 보이면 서버가 사용자에게 무엇인지 묻는다.
-3. `from`은 그 단계를 실행하는 시점에 `object`가 실제로 있는 칸이어야 한다. 앞 단계에서 옮긴 결과를 반영한다.
-4. `to`가 칸이면 그 단계를 실행하는 시점에 비어 있어야 한다. 바구니에는 개수 제한이 없다.
-5. `from`과 `to`는 달라야 한다.
+3. `from`은 `object`가 지금 실제로 있는 칸이어야 한다.
+4. `to`는 집안 규칙 문서에 적힌 `person`의 바구니여야 한다.
+5. 같은 물체를 두 번 옮기지 않는다.
 6. `grasp`는 물체 카드에 적힌 잡기 방식과 같아야 한다.
 7. `sources`는 이번 검색에서 받은 문서 안에서만 고른다.
-8. 집안 규칙이 금지한 곳에는 놓지 않는다.
+8. 집안 규칙에 따라 `person`이 그 시간대에 받는 물체만 옮긴다.
 
-두 칸의 물체를 서로 바꿀 때는 빈 칸을 거쳐 옮긴다. 이때는 같은 물체를 두 번 옮겨도 된다. 옮길 것이 없거나 규칙 때문에 할 수 없으면 `steps`를 빈 목록으로 두고, 이유를 `message`에 쓴다.
+줄 것이 없거나 규칙 때문에 줄 수 없으면 `steps`를 빈 목록으로 두고, 이유를 `message`에 쓴다.
 
 ## 계획 JSON 형식
 
 | 필드 | 형식 | 뜻 |
 |---|---|---|
-| `steps` | move 단계 목록 (0~20개) | 적힌 순서대로 실행한다. |
+| `person` | `person_a`, `person_b` | 물체를 받는 사람. 보통 말한 사람이다. |
+| `steps` | move 단계 목록 (0~10개) | 적힌 순서대로 실행한다. |
 | `message` | 한두 문장 | 사용자에게 음성으로 들려줄 안내. |
 
 단계 하나의 필드는 `action`, `object`, `from`, `reason`, `to`, `grasp`, `sources` 순서로 쓴다. 놓을 곳을 정하기 전에 이유부터 쓰게 하려고 `reason`을 `to`보다 앞에 두었다.
@@ -84,18 +85,19 @@ move 한 번은 로봇에서 아래 순서로 실행된다. 자세는 모두 리
 
 아래 예시에 나오는 물체와 규칙은 형식을 보여 주기 위한 것이다. 실제 물체 카드나 집안 규칙이 아니다.
 
-### 예시 1: 바구니로 옮기기
+### 예시 1: 한 사람에게 두 개 주기
 
-상황: S1에 `obj_sample_a`, S2에 `obj_sample_b`가 있다.
+상황: `person_a`가 요청했다. S1에 `obj_sample_a`, S2에 `obj_sample_b`가 있다.
 
 ```json
 {
+  "person": "person_a",
   "steps": [
     {
       "action": "move",
       "object": "obj_sample_a",
       "from": "S1",
-      "reason": "예시 규칙 1에 따라 빨간 바구니에 둔다.",
+      "reason": "예시 규칙 1에 따라 person_a에게 준다.",
       "to": "basket_red",
       "grasp": "grasp_medium",
       "sources": ["rules/house_sample.md", "objects/obj_sample_a.md"]
@@ -104,45 +106,47 @@ move 한 번은 로봇에서 아래 순서로 실행된다. 자세는 모두 리
       "action": "move",
       "object": "obj_sample_b",
       "from": "S2",
-      "reason": "예시 규칙 2에 따라 파란 바구니에 둔다.",
-      "to": "basket_blue",
+      "reason": "예시 규칙 2에 따라 person_a에게 준다.",
+      "to": "basket_red",
       "grasp": "grasp_small",
       "sources": ["rules/house_sample.md", "objects/obj_sample_b.md"]
     }
   ],
-  "message": "예시 물체 A는 빨간 바구니에, 예시 물체 B는 파란 바구니에 넣을게요."
+  "message": "예시 물체 A와 B를 바구니에 넣어 드릴게요."
 }
 ```
 
-### 예시 2: 칸 사이에서 옮기기
+### 예시 2: 다른 사람에게 하나 주기
 
-상황: S1에 `obj_sample_a`가 있고 S3은 비어 있다.
+상황: `person_b`가 요청했다. S3에 `obj_sample_c`가 있다.
 
 ```json
 {
+  "person": "person_b",
   "steps": [
     {
       "action": "move",
-      "object": "obj_sample_a",
-      "from": "S1",
-      "reason": "예시 규칙 3에 따라 S3 칸에 둔다.",
-      "to": "S3",
-      "grasp": "grasp_medium",
+      "object": "obj_sample_c",
+      "from": "S3",
+      "reason": "예시 규칙 3에 따라 person_b에게 준다.",
+      "to": "basket_blue",
+      "grasp": "grasp_large",
       "sources": ["rules/house_sample.md"]
     }
   ],
-  "message": "예시 물체 A를 세 번째 칸으로 옮길게요."
+  "message": "예시 물체 C를 바구니에 넣어 드릴게요."
 }
 ```
 
-### 예시 3: 옮길 것이 없을 때
+### 예시 3: 줄 것이 없을 때
 
-상황: 모든 물체가 이미 규칙에 맞는 곳에 있다.
+상황: 예시 규칙에 따르면 `person_b`가 지금 받을 물체가 없다.
 
 ```json
 {
+  "person": "person_b",
   "steps": [],
-  "message": "이미 규칙대로 정리되어 있어서 옮길 것이 없어요."
+  "message": "지금은 드릴 것이 없어요."
 }
 ```
 
@@ -157,10 +161,15 @@ Qwen을 부를 때 `response_format`에 `{"type": "json_schema", "json_schema": 
 {
   "type": "object",
   "properties": {
+    "person": {
+      "type": "string",
+      "description": "물체를 받는 사람.",
+      "enum": ["person_a", "person_b"]
+    },
     "steps": {
       "type": "array",
-      "description": "적힌 순서대로 실행할 move 단계. 할 일이 없으면 빈 목록.",
-      "maxItems": 20,
+      "description": "적힌 순서대로 실행할 move 단계. 줄 것이 없으면 빈 목록.",
+      "maxItems": 10,
       "items": { "$ref": "#/$defs/move" }
     },
     "message": {
@@ -170,7 +179,7 @@ Qwen을 부를 때 `response_format`에 `{"type": "json_schema", "json_schema": 
       "maxLength": 150
     }
   },
-  "required": ["steps", "message"],
+  "required": ["person", "steps", "message"],
   "additionalProperties": false,
   "$defs": {
     "move": {
@@ -195,8 +204,8 @@ Qwen을 부를 때 `response_format`에 `{"type": "json_schema", "json_schema": 
         },
         "to": {
           "type": "string",
-          "description": "놓을 칸이나 바구니.",
-          "enum": ["S1", "S2", "S3", "basket_red", "basket_blue"]
+          "description": "person이 받는 바구니.",
+          "enum": ["basket_red", "basket_blue"]
         },
         "grasp": {
           "type": "string",
