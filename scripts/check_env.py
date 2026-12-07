@@ -15,7 +15,7 @@ from importlib.metadata import version
 from openai import OpenAI
 
 from src import config
-from src.planner import load_plan_schema
+from src.planner import load_plan_schema, response_format
 
 
 def run(name, fn):
@@ -55,10 +55,6 @@ def check_plan(client):
     import jsonschema
 
     schema = load_plan_schema()
-    if config.QWEN_JSON_MODE == "json_schema":
-        fmt = {"type": "json_schema", "json_schema": {"name": "robot_plan", "strict": True, "schema": schema}}
-    else:
-        fmt = {"type": "json_object"}
     r = client.chat.completions.create(
         model=config.QWEN_PLAN_MODEL,
         messages=[
@@ -68,7 +64,7 @@ def check_plan(client):
             {"role": "user", "content": "person_a에게 S1에 있는 obj_sample_a(잡기 방식 grasp_medium)를 basket_yellow로 줘. "
              "근거 문서는 rules/house_sample.md야."},
         ],
-        response_format=fmt,
+        response_format=response_format(),
         extra_body={"enable_thinking": False},  # thinking 모드에서는 구조화 출력을 못 쓴다
     )
     plan = json.loads(r.choices[0].message.content)

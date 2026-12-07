@@ -116,3 +116,18 @@ Qwen을 먼저 보는 이유가 있다. 키의 리전에 따라 JSON Schema 모�
 - `ls /dev/serial/by-id/`로 찾은 경로를 `.env`의 `ROBOT_PORT`, `LEADER_PORT`에 넣는다.
 - `--robot.max_relative_target`은 쓰지 않는다. MIT 모드에서 힘까지 묶여 wrist_flex가 내려가지 않는다. 이동 속도 상한은 `robot.py`가 자세 사이를 `ROBOT_MAX_SPEED_DEG_S` 이하로 나눠 보내는 방식으로 건다(M4).
 - 위 카메라 번호는 `v4l2-ctl --list-devices`(`sudo apt install v4l-utils`)로 확인해 `CAMERA_INDEX`에 넣는다. 내장 카메라가 0번이다.
+
+## 텍스트로 전체 흐름 돌려 보기 (M2)
+
+로봇, 카메라, 음성 없이 문장 하나로 의도 → 칸 확인 → 검색 → 계획 → 검증 → 실행을 돌린다. 단계마다 `logs/날짜.jsonl`에 한 줄씩 남는다.
+
+```bash
+conda activate lerobot && cd ~/큐웬로봇
+QWEN_MODE=mock AUTORAG_MODE=lite python -m src.cli --once "A인데 아침약 줘"
+python -m src.cli          # 대화형. .env의 모드 값을 그대로 쓴다
+```
+
+- `QWEN_MODE=mock`은 규칙 표에서 바로 정답 계획을 만든다. Qwen 없이 흐름과 평가 정답을 확인할 때 쓴다.
+- 검색어는 말 그대로가 아니라 "A 아침 받는 약"처럼 다시 만들고, 규칙에 나온 물체의 카드가 결과에 없으면 물체 ID로 한 번 더 찾는다(`src/retrieval.py`).
+- 검증기(`src/validator.py`)가 `docs/actions.md`의 제약 8개를 검사한다. 어기면 위반 문장을 붙여 Qwen에게 한 번 더 계획하게 하고, 그래도 어기면 실행하지 않는다.
+- Qwen 토큰은 `logs/`에 기록된 합이 `.env`의 `QWEN_TOKEN_BUDGET`을 넘으면 더 부르지 않는다.
