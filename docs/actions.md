@@ -7,8 +7,8 @@
 | 종류 | ID | 설명 |
 |---|---|---|
 | 트레이 칸 | `S1`, `S2`, `S3` (3×1) | 물체의 기본 자리. 칸 하나에 물체 1개만 들어간다. |
-| 빨간 바구니 | `basket_red` | 왼쪽. 물체를 여러 개 넣을 수 있다. |
-| 파란 바구니 | `basket_blue` | 오른쪽. 물체를 여러 개 넣을 수 있다. |
+| 노란 바구니 | `basket_yellow` | 왼쪽. 물체를 여러 개 넣을 수 있다. |
+| 회색 바구니 | `basket_gray` | 오른쪽. 물체를 여러 개 넣을 수 있다. |
 
 - 왼쪽, 오른쪽, 칸 번호는 말하는 사람이 로봇을 마주 본 기준이다. 카메라 화면도 같은 방향으로 맞춘다. 칸 번호는 왼쪽부터 S1, S2, S3이다.
 - 어느 바구니가 누구 것인지는 집안 규칙 문서에 적는다.
@@ -29,7 +29,7 @@
 | `object` | `obj_xxx` | 옮길 물체. `docs/objects/`에 카드가 있는 물체만 쓴다. |
 | `from` | `S1`~`S3` | 물체가 지금 있는 칸. |
 | `reason` | 문장 하나 | 이렇게 옮기는 이유. 화면에 근거로 보여 준다. |
-| `to` | `basket_red`, `basket_blue` | 물체를 놓을 바구니. 계획의 `person`이 받는 바구니여야 한다. |
+| `to` | `basket_yellow`, `basket_gray` | 물체를 놓을 바구니. 계획의 `person`이 받는 바구니여야 한다. |
 | `grasp` | `grasp_xxx` | 잡기 방식. 물체 카드에 적힌 값을 그대로 쓴다. |
 | `sources` | 문서 경로 목록 | 이유의 근거가 된 문서. 예: `rules/house_xxx.md`, `objects/obj_xxx.md` |
 
@@ -98,7 +98,7 @@ move 한 번은 로봇에서 아래 순서로 실행된다. 자세는 모두 리
       "object": "obj_sample_a",
       "from": "S1",
       "reason": "예시 규칙 1에 따라 person_a에게 준다.",
-      "to": "basket_red",
+      "to": "basket_yellow",
       "grasp": "grasp_medium",
       "sources": ["rules/house_sample.md", "objects/obj_sample_a.md"]
     },
@@ -107,7 +107,7 @@ move 한 번은 로봇에서 아래 순서로 실행된다. 자세는 모두 리
       "object": "obj_sample_b",
       "from": "S2",
       "reason": "예시 규칙 2에 따라 person_a에게 준다.",
-      "to": "basket_red",
+      "to": "basket_yellow",
       "grasp": "grasp_small",
       "sources": ["rules/house_sample.md", "objects/obj_sample_b.md"]
     }
@@ -129,7 +129,7 @@ move 한 번은 로봇에서 아래 순서로 실행된다. 자세는 모두 리
       "object": "obj_sample_c",
       "from": "S3",
       "reason": "예시 규칙 3에 따라 person_b에게 준다.",
-      "to": "basket_blue",
+      "to": "basket_gray",
       "grasp": "grasp_large",
       "sources": ["rules/house_sample.md"]
     }
@@ -205,7 +205,7 @@ Qwen을 부를 때 `response_format`에 `{"type": "json_schema", "json_schema": 
         "to": {
           "type": "string",
           "description": "person이 받는 바구니.",
-          "enum": ["basket_red", "basket_blue"]
+          "enum": ["basket_yellow", "basket_gray"]
         },
         "grasp": {
           "type": "string",

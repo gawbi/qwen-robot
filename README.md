@@ -31,12 +31,24 @@ cp .env.example .env   # Qwen 키, base URL, 모델 이름을 채운다
 ### 3. AutoRAG Agent
 
 ```bash
-npm install -g @autorag/librarian
+npm install -g @autorag/librarian    # lerobot 환경의 Node로 설치된다 (2.16.4 확인)
 autorag --version
+mkdir -p ~/.autorag                  # 없으면 setup이 setup.lock을 못 만들고 멈춘다
 autorag init --config ./autorag.json --search-paths ./docs --workspace .
 ```
 
-`autorag.json`에 아래 세 항목을 넣는다. base URL과 모델 ID는 `.env` 값을 그대로 쓰고, 키는 환경변수 이름(`QWEN_API_KEY`)만 적는다. 환경마다 값이 다르므로 이 파일은 커밋하지 않는다(`.gitignore`).
+**MinSync는 직접 빌드한다.** AutoRAG는 색인·검색 엔진 MinSync 없이는 돌지 않는다(설정으로 끌 수 없다). 그런데 자동 설치가 받는 공식 파일은 GLIBC 2.43을 요구해서 Ubuntu 24.04(GLIBC 2.39)에서는 `write EPIPE`로 실패한다. lerobot 환경과 분리된 conda 환경에서 AutoRAG가 요구하는 버전(0.7.9)을 빌드해 작업 폴더의 `.autorag/bin/`에 넣는다. 코어 4개로 약 13분 걸렸다.
+
+```bash
+conda create -y -n autorag-build -c conda-forge rust libprotobuf
+E=~/miniforge3/envs/autorag-build
+PATH=$E/bin:/usr/bin:/bin PROTOC=$E/bin/protoc CARGO_BUILD_JOBS=4 \
+  taskset -c 0,2,4,6 $E/bin/cargo install minsync --version 0.7.9 --locked --root $E
+mkdir -p .autorag/bin && install -m 755 $E/bin/minsync .autorag/bin/minsync
+.autorag/bin/minsync --version       # minsync 0.7.9
+```
+
+`autorag.json`에 아래 항목을 넣는다. base URL과 모델 ID는 `.env` 값을 그대로 쓰고, 키는 환경변수 이름(`QWEN_API_KEY`)만 적는다. 환경마다 값이 다르므로 이 파일은 커밋하지 않는다(`.gitignore`).
 
 ```json
 {
@@ -51,10 +63,13 @@ autorag init --config ./autorag.json --search-paths ./docs --workspace .
     "backend": "sllm",
     "sllm": { "model": { "provider": "qwen", "id": "QWEN_FLASH_MODEL 값", "api": "openai-completions", "baseUrl": "QWEN_BASE_URL 값", "apiKeyEnv": "QWEN_API_KEY" } }
   },
-  "queryDecomposition": false
+  "queryDecomposition": false,
+  "minSync": { "enabled": true, "autoInstall": true },
+  "jikji": { "enabled": false }
 }
 ```
 
+- `jikji`: 문서 탐색 준비 도구인데 설치에 Rust 빌드가 또 필요하고, 검색에는 쓰이지 않아서 끈다.
 - `jev`: AutoRAG는 판단 모델(Jev)을 끌 수 없다. `backend: "sllm"`으로 두면 Jev 서버 대신 위 Qwen 모델이 판단까지 맡는다.
 - `queryDecomposition: false`: 질문 나누기도 검색 모델(Qwen)이 하게 한다. 기본값은 OpenRouter 모델이다.
 
@@ -67,7 +82,8 @@ autorag search "잡기 방식은 몇 가지인가요?" --json
 autorag lite retrieve "잡기 방식은 몇 가지인가요?" --top-k 5 --json   # 모델 없이 검색만 (Lite)
 ```
 
-- 처음 `refresh`할 때 임베딩 모델(Qwen3-Embedding-0.6B)을 내려받는다. 대회장 네트워크를 믿지 말고 미리 해 둔다.
+- 지금 색인은 단어 기반(sparse)만 쓴다. 의미 기반(dense) 임베딩은 `inl serve` 데몬이 따로 있어야 해서 켜지 않았다. 2026-12-07에 질문 5개("잡기 방식은 몇 가지인가요?", "A는 아침에 무슨 약을 받나요?", "해담은 어느 칸에 있어?", "흰 통에 파란 뚜껑 약통", "B한테 점심약 줘")로 시험했을 때 모두 정답 문서가 1위였다. 평가(M3)에서 검색 적중률이 낮으면 그때 dense를 켠다.
+- `fsearch: binary-missing`은 파일 이름 검색 도구가 없다는 뜻이다. 검색 결과에는 영향이 없다.
 - `autorag health`가 Qwen 연결에서 계속 실패하면 `.env`의 `AUTORAG_MODE`를 `lite`로 두고, 검색은 Lite로 하고 판단은 우리 서버의 Qwen이 한다.
 
 ### 4. 점검 순서
