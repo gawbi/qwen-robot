@@ -47,7 +47,8 @@ def check_models(client):
 
 def check_chat(client):
     r = client.chat.completions.create(
-        model=config.QWEN_FLASH_MODEL, messages=[{"role": "user", "content": "'안녕'이라고만 답해."}])
+        model=config.QWEN_FLASH_MODEL, messages=[{"role": "user", "content": "'안녕'이라고만 답해."}],
+        extra_body=config.QWEN_EXTRA_BODY)
     return f"답 {r.choices[0].message.content!r}, 토큰 {r.usage.total_tokens}"
 
 
@@ -65,7 +66,7 @@ def check_plan(client):
              "근거 문서는 rules/house_sample.md야."},
         ],
         response_format=response_format(),
-        extra_body={"enable_thinking": False},  # thinking 모드에서는 구조화 출력을 못 쓴다
+        extra_body=config.QWEN_EXTRA_BODY,
     )
     plan = json.loads(r.choices[0].message.content)
     jsonschema.validate(plan, schema)

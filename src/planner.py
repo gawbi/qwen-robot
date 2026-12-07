@@ -73,7 +73,7 @@ def _call_qwen(messages: list[dict]) -> tuple[object, dict]:
     t = clock.perf_counter()
     r = _client().chat.completions.create(
         model=config.QWEN_PLAN_MODEL, messages=messages, response_format=response_format(), temperature=0,
-        extra_body={"enable_thinking": False})  # thinking 모드에서는 구조화 출력을 못 쓴다
+        extra_body=config.QWEN_EXTRA_BODY)
     meta = {"model": config.QWEN_PLAN_MODEL, "ms": round((clock.perf_counter() - t) * 1000),
             "tokens": r.usage.total_tokens, "prompt_tokens": r.usage.prompt_tokens}
     content = r.choices[0].message.content

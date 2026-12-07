@@ -115,7 +115,7 @@ Qwen을 먼저 보는 이유가 있다. 키의 리전에 따라 JSON Schema 모�
 
 - `ls /dev/serial/by-id/`로 찾은 경로를 `.env`의 `ROBOT_PORT`, `LEADER_PORT`에 넣는다.
 - `--robot.max_relative_target`은 쓰지 않는다. MIT 모드에서 힘까지 묶여 wrist_flex가 내려가지 않는다. 이동 속도 상한은 `robot.py`가 자세 사이를 `ROBOT_MAX_SPEED_DEG_S` 이하로 나눠 보내는 방식으로 건다(M4).
-- 위 카메라 번호는 `v4l2-ctl --list-devices`(`sudo apt install v4l-utils`)로 확인해 `CAMERA_INDEX`에 넣는다. 내장 카메라가 0번이다.
+- 손목 카메라(D435)의 컬러 영상 번호는 `v4l2-ctl --list-devices`(`sudo apt install v4l-utils`)로 확인해 `CAMERA_INDEX`에 넣는다. D435는 영상 장치가 여러 개로 잡히고, 내장 카메라가 0번이다. 마운트는 `hardware/d435_wrist_mount/`에 있다.
 
 ## 텍스트로 전체 흐름 돌려 보기 (M2)
 

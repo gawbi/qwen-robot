@@ -1,4 +1,5 @@
 """.env를 읽어 설정값을 모듈 전역으로 둔다. 키, base URL, 모델 이름은 코드에 쓰지 않는다."""
+import json
 import os
 from pathlib import Path
 
@@ -13,6 +14,8 @@ QWEN_PLAN_MODEL = os.getenv("QWEN_PLAN_MODEL", "")
 QWEN_FLASH_MODEL = os.getenv("QWEN_FLASH_MODEL", "")
 QWEN_VL_MODEL = os.getenv("QWEN_VL_MODEL", "")
 QWEN_JSON_MODE = os.getenv("QWEN_JSON_MODE", "json_schema")
+# thinking을 끄는 인자. 제공자마다 다르다. 안 끄면 계획 한 번에 20초 넘게 걸린다 (2026-12-07 측정)
+QWEN_EXTRA_BODY = json.loads(os.getenv("QWEN_EXTRA_BODY", '{"enable_thinking": false}'))
 # logs/에 기록된 Qwen 토큰 합이 이 값을 넘으면 Qwen을 더 부르지 않는다 (비용 상한)
 QWEN_TOKEN_BUDGET = int(os.getenv("QWEN_TOKEN_BUDGET", "2000000"))
 AUTORAG_CONFIG = os.getenv("AUTORAG_CONFIG", "./autorag.json")

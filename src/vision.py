@@ -1,4 +1,4 @@
-"""위 카메라로 칸 상태를 읽는다. 실제 카메라(빈 칸 사진과 비교, 애매하면 Qwen-VL)는 M4에서 붙인다."""
+"""손목 카메라로 칸 상태를 읽는다. 팔이 기본 자세(관찰 자세)에 있을 때만 부른다. 실제 카메라(빈 칸 사진과 비교, 애매하면 Qwen-VL)는 M4에서 붙인다."""
 from src import config
 from src.knowledge import load_cards
 
