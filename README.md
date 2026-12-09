@@ -115,7 +115,7 @@ Qwen을 먼저 보는 이유가 있다. 키의 리전에 따라 JSON Schema 모�
 
 - `ls /dev/serial/by-id/`로 찾은 경로를 `.env`의 `ROBOT_PORT`, `LEADER_PORT`에 넣는다.
 - `--robot.max_relative_target`은 쓰지 않는다. MIT 모드에서 힘까지 묶여 wrist_flex가 내려가지 않는다. 이동 속도 상한은 `robot.py`가 자세 사이를 `ROBOT_MAX_SPEED_DEG_S` 이하로 나눠 보내는 방식으로 건다(M4).
-- 손목 카메라(D435)의 컬러 영상 번호는 `v4l2-ctl --list-devices`(`sudo apt install v4l-utils`)로 확인해 `CAMERA_INDEX`에 넣는다. D435는 영상 장치가 여러 개로 잡히고, 내장 카메라가 0번이다. 마운트는 `hardware/d435_wrist_mount/`에 있다.
+- 손목 카메라(RealSense D435)는 USB 일련번호를 `.env`의 `CAMERA_SERIAL`에 넣는다. 일련번호는 `ls /dev/v4l/by-id/`에 나온 이름 끝의 숫자다. D435는 영상 장치가 여러 개로 잡히고 `/dev/video` 번호가 꽂을 때마다 바뀌어서, 코드가 일련번호로 컬러 영상 장치를 찾는다(`src/vision.py`의 `camera_source`). USB 3 포트에 꽂는다. 마운트는 `hardware/d435_wrist_mount/`에 있다.
 
 ## 텍스트로 전체 흐름 돌려 보기 (M2)
 
@@ -131,3 +131,67 @@ python -m src.cli          # 대화형. .env의 모드 값을 그대로 쓴다
 - 검색어는 말 그대로가 아니라 "A 아침 받는 약"처럼 다시 만들고, 규칙에 나온 물체의 카드가 결과에 없으면 물체 ID로 한 번 더 찾는다(`src/retrieval.py`).
 - 검증기(`src/validator.py`)가 `docs/actions.md`의 제약 8개를 검사한다. 어기면 위반 문장을 붙여 Qwen에게 한 번 더 계획하게 하고, 그래도 어기면 실행하지 않는다.
 - Qwen 토큰은 `logs/`에 기록된 합이 `.env`의 `QWEN_TOKEN_BUDGET`을 넘으면 더 부르지 않는다.
+
+## 로봇과 카메라 붙이기 (M4)
+
+집기와 놓기는 학습한 정책이 아니라, 리더 암으로 기록한 자세 사이를 관절 보간으로 움직이는 방식이다(`src/robot.py`). 팔 관절 최고 속도는 `.env`의 `ROBOT_MAX_SPEED_DEG_S`(기본 18°/s)를 넘지 않는다. 실물에는 `ROBOT_MODE=real`, `CAMERA_MODE=real`일 때만 연결한다.
+
+### 1. 자세 기록 (팔로워와 리더를 연결하고)
+
+```bash
+conda activate lerobot && cd ~/큐웬로봇
+ROBOT_MODE=real python -m scripts.record_poses
+```
+
+- 시작하면 팔로워가 리더의 지금 자세로 천천히 간다. 그동안 리더를 움직이지 않는다. 그 뒤로는 리더를 그대로 따라 움직인다.
+- 팔을 원하는 자세에 두고 이름을 친 뒤 Enter를 누르면 `data/poses.yaml`에 저장된다. 같은 이름을 다시 치면 덮어쓴다.
+- 자세는 9개다: `home`, `S1_above`, `S1_grasp`, `S2_above`, `S2_grasp`, `S3_above`, `S3_grasp`, `basket_yellow_above`, `basket_gray_above`.
+  - `home`은 손목 카메라로 트레이 3칸이 한 화면에 들어오는 관찰 자세다.
+  - `Sn_grasp`는 그리퍼를 벌린 채 손가락이 약통 양옆에 온 자세, `Sn_above`는 거기서 손목 방향을 그대로 두고 약통 높이보다 위로 올린 자세다.
+  - `basket_xxx_above`는 약통을 놓아도 되는 바구니 위 자세다.
+- 잡기 방식은 3개다: `grasp_small`, `grasp_medium`, `grasp_large`. 그 약통을 잡기 직전만큼 그리퍼를 벌린 채로 이름을 친다. 닫는 값은 기록하지 않는다. 닫을 때는 끝까지 닫으라고 명령하고, 쥐는 힘은 드라이버가 제한한다.
+- `q`를 치면 끝난다. 팔이 앉은 자세로 천천히 돌아간 뒤 토크가 꺼진다.
+
+### 2. 약통 없이 천천히 가 보기
+
+```bash
+ROBOT_MODE=real python -m scripts.record_poses --replay home S1_above S1_grasp S1_above basket_yellow_above home
+```
+
+Enter를 누를 때마다 한 자세씩 간다. Ctrl+C를 누르면 그만두고 앉은 자세로 돌아간다. 처음에는 아래 세 가지를 본다.
+
+1. Enter를 기다리는 동안(명령을 보내지 않는 동안) 팔이 자세를 그대로 유지하는가. 처음 볼 때는 팔 아래에 손을 받치고 본다.
+2. 자세 사이를 지나는 길이 트레이나 바구니에 닿지 않는가. 닿으면 `_above` 자세를 더 높게 다시 기록한다.
+3. 전원을 껐다 켠 뒤에도 같은 자세가 같은 자리로 가는가.
+
+### 3. 실제로 집어 보기 (카메라 없이)
+
+```bash
+ROBOT_MODE=real CAMERA_MODE=mock QWEN_MODE=mock AUTORAG_MODE=mock python -m src.cli --once "A인데 아침약 줘"
+```
+
+카메라가 mock이면 모든 칸이 차 있다고 보고, 성공 확인은 하지 않는다. 움직이는 순서는 `docs/actions.md`의 "move 한 번" 순서와 같다.
+
+### 4. 손목 카메라로 칸 확인 (마운트를 단 뒤)
+
+1. 카메라 화면을 보면서 관찰 자세를 다시 잡는다. 이 환경의 OpenCV는 창을 띄우지 못하므로 미리보기는 `ffplay`로 본다. 카메라는 한 번에 한 프로그램만 쓸 수 있으니 다 보면 닫는다.
+
+   ```bash
+   ffplay -f v4l2 -video_size 1280x720 "$(CAMERA_MODE=real python -c 'from src import vision; print(vision.camera_source())')"
+   ```
+
+   그 상태에서 `python -m scripts.record_poses`로 `home`을 다시 기록한다. 카메라를 달면 손목 둘레가 달라지므로 다른 자세가 여전히 안 닿는지도 2번처럼 다시 본다.
+2. 트레이를 비우고 기준 사진을 찍는다. 뜨는 창에서 S1, S2, S3 순서로 칸을 마우스로 끌어 고른다.
+
+   ```bash
+   ROBOT_MODE=real CAMERA_MODE=real python -m scripts.capture_empty
+   ```
+
+3. 칸이 비었을 때와 약통이 있을 때, 조명을 바꿔 가며 차이 값을 여러 번 본다.
+
+   ```bash
+   ROBOT_MODE=real CAMERA_MODE=real python -m scripts.capture_empty --check
+   ```
+
+   본 값으로 `data/empty_slots/rois.yaml`의 기준값 두 개를 정해 넣는다. 차이가 `empty_below` 이하면 빈 칸, `full_above` 이상이면 찬 칸이고, 그 사이는 Qwen-VL에 빈 칸 사진과 나란히 보여 주고 묻는다. 기준값이 비어 있으면 칸을 읽지 않고 오류를 낸다.
+4. `.env`에서 `ROBOT_MODE=real`, `CAMERA_MODE=real`로 두고 `python -m src.cli`로 전체를 돌린다. 실행한 뒤 꺼낸 칸이 아직 차 있으면 그 단계만 한 번 다시 하고, 그래도 차 있으면 못 꺼낸 약 이름을 말한다.

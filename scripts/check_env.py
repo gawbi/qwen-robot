@@ -78,11 +78,13 @@ def check_vl(client, use_camera):
     import numpy as np
 
     if use_camera:
-        cap = cv2.VideoCapture(config.CAMERA_INDEX)
+        from src.vision import camera_source
+        source = camera_source()  # CAMERA_SERIAL이 있으면 그 카메라의 컬러 영상
+        cap = cv2.VideoCapture(source)
         ok, img = cap.read()
         cap.release()
         if not ok:
-            raise RuntimeError(f"카메라 {config.CAMERA_INDEX}번에서 사진을 읽지 못함")
+            raise RuntimeError(f"카메라 {source}에서 사진을 읽지 못함")
         question = "이 사진에 무엇이 보이는지 한 문장으로 말해."
     else:
         img = np.zeros((64, 64, 3), np.uint8)

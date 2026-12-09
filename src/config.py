@@ -28,3 +28,13 @@ AGORA_MODE = os.getenv("AGORA_MODE", "mock")
 AUTORAG_MODE = os.getenv("AUTORAG_MODE", "mock")
 
 CAMERA_INDEX = int(os.getenv("CAMERA_INDEX", "0"))
+# 손목 카메라(RealSense)의 USB 일련번호. 있으면 CAMERA_INDEX 대신 이 카메라의 컬러 영상을 쓴다
+CAMERA_SERIAL = os.getenv("CAMERA_SERIAL", "")
+
+# 로봇 (M4). 포트는 /dev/serial/by-id/ 경로를 쓴다
+ROBOT_PORT = os.getenv("ROBOT_PORT", "")
+ROBOT_ID = os.getenv("ROBOT_ID", "follower")
+LEADER_PORT = os.getenv("LEADER_PORT", "")
+LEADER_ID = os.getenv("LEADER_ID", "leader")
+# 자세 사이를 이동할 때 팔 관절 최고 속도(°/s)
+ROBOT_MAX_SPEED_DEG_S = float(os.getenv("ROBOT_MAX_SPEED_DEG_S", "18"))
