@@ -136,14 +136,25 @@ def test_no_hardware_connection_in_mock_mode():
 
 # ── 카메라 ────────────────────────────────────────────
 
-def tray(bottles: dict | None = None, brightness: int = 0, seed: int = 0) -> np.ndarray:
-    """회색 트레이 사진. bottles는 {칸: 밝은 원의 반지름}."""
+def tray(bottles: dict | None = None, brightness: int = 0, seed: int = 0, dark: tuple = ()) -> np.ndarray:
+    """회색 트레이 사진. bottles는 {칸: 밝은 원의 반지름}. dark에 든 칸은 뚜껑 색이 다른 약통(어두운 원)이다."""
     img = 120 + np.random.default_rng(seed).integers(0, 6, (300, 600, 3))
     img = np.clip(img + brightness, 0, 255).astype(np.uint8)
     for s, r in (bottles or {}).items():
         x, y, w, h = ROIS[s]
-        cv2.circle(img, (x + w // 2, y + h // 2), r, (240, 240, 240), -1)
+        cv2.circle(img, (x + w // 2, y + h // 2), r, (30, 30, 30) if s in dark else (240, 240, 240), -1)
     return img
+
+
+ALL = {"S1": 50, "S2": 50, "S3": 50}
+
+
+def write_reference(tmp_path, **thresholds):
+    """빈 트레이, 원래 약통 사진과 사람이 정한 기준값."""
+    cv2.imwrite(str(tmp_path / "empty.jpg"), tray())
+    cv2.imwrite(str(tmp_path / "full.jpg"), tray(ALL))
+    (tmp_path / "rois.yaml").write_text(yaml.safe_dump({"rois": ROIS, "empty_below": 2.0, "full_above": 20.0,
+                                                        "same_below": 5.0, "other_above": 30.0, **thresholds}))
 
 
 def test_slot_diff_sees_a_bottle_but_not_a_brightness_change():
@@ -152,12 +163,11 @@ def test_slot_diff_sees_a_bottle_but_not_a_brightness_change():
 
 
 def test_read_slots_asks_vl_only_for_the_unsure_slot(monkeypatch, tmp_path):
-    cv2.imwrite(str(tmp_path / "empty.jpg"), tray())
-    (tmp_path / "rois.yaml").write_text(yaml.safe_dump({"rois": ROIS, "empty_below": 2.0, "full_above": 20.0}))
+    write_reference(tmp_path)
     monkeypatch.setattr(config, "CAMERA_MODE", "real")
     monkeypatch.setattr(vision, "capture", lambda: tray({"S2": 50, "S3": 18}, seed=1))
     asked = []
-    monkeypatch.setattr(vision, "_ask_vl", lambda empty, now: (asked.append(now.shape[:2]) or False, 7))
+    monkeypatch.setattr(vision, "_ask_vl", lambda ref, now, q, lean_yes: (asked.append(now.shape[:2]) or False, 7))
     slots, detail = vision.read_slots()
     assert slots == {"S1": None, "S2": "obj_vitamin_haedam", "S3": None}
     assert detail["asked_vl"] == ["S3"] and detail["tokens"] == 7 and asked == [(200, 160)]
@@ -303,7 +313,7 @@ def test_gui_page_lists_every_pose_and_queues_jobs():
             self.stopped += 1
 
     class Cam:
-        error, jpeg = None, None
+        error, jpeg, frame = None, None, None
 
     ctl = Ctl()
     client = TestClient(pose_gui.make_app(ctl, Cam(), lambda: None))
@@ -377,3 +387,81 @@ def test_connect_refuses_when_gripper_zero_is_lost(monkeypatch):
     with pytest.raises(RuntimeError, match="scripts.grip_zero"):
         robot._connect()
     assert calls == ["connect", "disconnect"] and robot._arm is None
+
+
+def test_calibration_panel_saves_rois_and_thresholds_and_keeps_them(monkeypatch, tmp_path):
+    """칸 영역과 판정 기준은 화면에서 정한다. 잘못된 값은 받지 않고, 칸을 다시 그려도 사람이 정한 기준값은 남는다."""
+    from fastapi.testclient import TestClient
+
+    from scripts import pose_gui
+
+    class Ctl:
+        state, following, busy, result, last, measured = "", False, False, None, {}, {}
+        jobs = __import__("queue").Queue()
+
+    class Cam:
+        error, jpeg, frame = None, None, tray({"S2": 60})
+
+    client = TestClient(pose_gui.make_app(Ctl(), Cam(), lambda: None))
+    client.headers["X-Token"] = client.get("/state").json()["session"]
+    assert client.get("/calib").json()["diffs"] is None  # 기준 사진이 없으면 값도 없다
+    cv2.imwrite(str(tmp_path / "empty.jpg"), tray())
+    assert client.post("/calib/rois", json={"S1": [0, 0, 100, 100]}).status_code == 400  # 셋 다 있어야 한다
+    assert client.post("/calib/rois", json={**ROIS, "S3": [1200, 0, 200, 100]}).status_code == 400  # 화면 밖
+    assert client.post("/calib/rois", json=ROIS).status_code == 200
+    assert client.post("/calib/thresholds?empty_below=20&full_above=5").status_code == 400
+    assert client.post("/calib/thresholds?empty_below=2&full_above=20").status_code == 200
+    assert client.post("/calib/identity?same_below=30&other_above=5").status_code == 400
+    assert client.post("/calib/identity?same_below=5&other_above=30").status_code == 200
+    assert client.post("/calib/rois", json=ROIS).status_code == 200  # 다시 그려도
+    c = client.get("/calib").json()
+    assert (c["empty_below"], c["full_above"], c["same_below"], c["other_above"]) == (2.0, 20.0, 5.0, 30.0)  # 기준값은 남는다
+    assert c["diffs"]["S2"] > 20 > c["diffs"]["S1"]  # 약통을 놓은 칸만 크게 다르다
+
+
+def test_snap_saves_empty_tray_at_observation_pose_and_flow_uses_gui_camera(monkeypatch, tmp_path):
+    from scripts import pose_gui
+
+    went = []
+    monkeypatch.setattr(robot, "home", lambda: went.append("home") or True)
+    monkeypatch.setattr(vision, "shared_frame", lambda: tray())
+    monkeypatch.setattr(vision.time, "sleep", lambda s: None)
+    ctl = pose_gui.Controller.__new__(pose_gui.Controller)
+    ctl.state = ""
+    ctl._move("snap", None)
+    assert went == ["home"] and (tmp_path / "empty.jpg").exists()  # 관찰 자세로 간 뒤 찍는다
+    monkeypatch.setattr(config, "CAMERA_MODE", "real")
+    assert vision.capture().shape == tray().shape  # 전체 흐름도 화면이 연 카메라 장면을 쓴다(장치를 다시 열지 않는다)
+
+
+def test_read_slots_marks_a_different_bottle_as_unknown(monkeypatch, tmp_path):
+    """칸이 차 있어도 원래 약통과 다르면 원래 약으로 믿지 않는다. 약을 잘못 주는 것보다 안 주는 게 낫다."""
+    write_reference(tmp_path)
+    monkeypatch.setattr(config, "CAMERA_MODE", "real")
+    monkeypatch.setattr(vision, "capture", lambda: tray(ALL, seed=1, dark=("S1",)))  # S1에 뚜껑 색이 다른 약통
+    monkeypatch.setattr(vision, "_ask_vl", lambda *a, **k: pytest.fail("확실한 칸은 묻지 않는다"))
+    slots, detail = vision.read_slots()
+    assert slots == {"S1": vision.UNKNOWN, "S2": "obj_vitamin_haedam", "S3": "obj_magnesium_malgeum"}
+    assert detail["same_diffs"]["S1"] >= 30 > 5 >= max(detail["same_diffs"]["S2"], detail["same_diffs"]["S3"])
+
+
+def test_unsure_identity_asks_vl_and_unknown_unless_it_says_yes(monkeypatch, tmp_path):
+    write_reference(tmp_path, other_above=255.0)  # S1 값이 애매 구간에 들어오게
+    monkeypatch.setattr(config, "CAMERA_MODE", "real")
+    monkeypatch.setattr(vision, "capture", lambda: tray(ALL, seed=1, dark=("S1",)))
+    asked, real_ask = [], vision._ask_vl
+    monkeypatch.setattr(vision, "_ask_vl", lambda ref, now, q, lean_yes: (asked.append((q, lean_yes)) or False, 5))
+    slots, detail = vision.read_slots()
+    assert slots["S1"] == vision.UNKNOWN and detail["asked_same"] == ["S1"]
+    assert asked == [(vision.SAME_QUESTION, False)]  # 답이 분명하지 않으면 모르는 약통으로 본다
+    monkeypatch.setattr(config, "QWEN_MODE", "mock")
+    assert real_ask(tray(), tray(), vision.SAME_QUESTION, lean_yes=False) == (False, 0)
+
+
+def test_unknown_bottle_is_never_moved(monkeypatch):
+    """S1에 모르는 약통이 있으면 A의 아침약(철분약)을 옮기는 계획은 검증에서 막힌다."""
+    from src import validator
+    slots = {"S1": vision.UNKNOWN, "S2": "obj_vitamin_haedam", "S3": "obj_magnesium_malgeum"}
+    plan = {"person": "person_a", "message": "드릴게요", "steps": [{**STEP, "sources": ["rules/house_demo.md"]}]}
+    errs = validator.check(plan, person="person_a", time="아침", slots=slots, sources={"rules/house_demo.md"})
+    assert any(e.startswith("[3]") and "모르는 물체" in e for e in errs)

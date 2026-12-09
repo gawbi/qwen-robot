@@ -115,6 +115,14 @@ class Controller:
         elif kind == "rest":  # 전원을 끌 때 앉는 자세: 모든 관절 0도, 그리퍼 닫힘
             self.state = "앉은 자세로 가는 중..."
             self.state = "앉은 자세 (자세 유지, 이제 전원을 꺼도 됨)" if robot.move_to(dict.fromkeys(robot._last, 0.0)) else "멈춤 (자세 유지)"
+        elif kind == "snap":  # 기준 사진: 빈 트레이(name 없음), 원래 약통이 제자리에 놓인 트레이(name="full"). 관찰 자세에서 찍는다
+            self.state = "관찰 자세로 가는 중... " + ("트레이는 비워 두세요" if name is None else "약통 3개를 제자리에 두세요")
+            if not robot.home():
+                self.state = "멈춤 (자세 유지)"
+                return
+            vision.EMPTY_DIR.mkdir(parents=True, exist_ok=True)
+            cv2.imwrite(str(vision.EMPTY_DIR / ("empty.jpg" if name is None else "full.jpg")), vision.latest())
+            self.state = ("빈 트레이" if name is None else "원래 약통") + " 사진 저장함 (관찰 자세 유지)"
         elif kind == "go":
             p = robot.load_poses()
             target = p["poses"][name] if name in p["poses"] else {robot.GRIPPER: p["grasps"][name]}
@@ -152,7 +160,7 @@ class Camera:
     """손목 카메라를 따로 읽어 최신 장면을 JPEG로 들고 있는다."""
 
     def __init__(self):
-        self.jpeg, self.error, self.running = None, None, True
+        self.jpeg, self.frame, self.error, self.running = None, None, None, True
         self.thread = threading.Thread(target=self._loop, daemon=True)
         self.thread.start()
 
@@ -170,6 +178,7 @@ class Camera:
             if not ok:
                 self.error = "카메라를 열 수 없습니다. 미리보기(ffplay) 창이 켜져 있으면 닫고 다시 켜 주세요."
                 break
+            self.frame = f  # 원래 크기 장면. 칸 판정과 기준 사진은 이것을 쓴다
             f = cv2.resize(f, (960, 540))
             cv2.line(f, (0, 360), (960, 360), (0, 220, 255), 2)  # 트레이를 이 선 위쪽(화면 위 2/3)에 두면 손가락에 안 가린다
             self.jpeg = cv2.imencode(".jpg", f, [cv2.IMWRITE_JPEG_QUALITY, 80])[1].tobytes()
@@ -207,7 +216,7 @@ def make_app(ctl, cam, on_quit) -> FastAPI:
     def job(kind: str, name: str | None = None):
         poses, grasps = robot.required()
         baskets = {p["basket"] for p in robot.load_rules().values()}
-        ok = {"follow": name is None, "rest": name is None, "save": name in poses + grasps, "go": name in poses + grasps,
+        ok = {"follow": name is None, "rest": name is None, "snap": name in (None, "full"), "save": name in poses + grasps, "go": name in poses + grasps,
               "grip": name in ("open", "close"),
               "pick": name in [f"{s}:{b}" for s in vision.SLOTS for b in baskets]}
         if not ok.get(kind):
@@ -226,6 +235,52 @@ def make_app(ctl, cam, on_quit) -> FastAPI:
         ctl.busy = True  # 스레드가 뜨기 전에 두 번 눌려도 하나만 받는다
         threading.Thread(target=ctl.command, args=(text,), daemon=True).start()
         print(f"명령 받음: {text}", flush=True)
+        return {"ok": True}
+
+    @app.get("/calib")
+    def calib():
+        """칸 판정 기준 패널: 저장된 기준과, 지금 장면이 빈 트레이 사진과 칸마다 얼마나 다른지."""
+        ref, f, full = vision.load_settings(), vision.EMPTY_DIR / "empty.jpg", vision.EMPTY_DIR / "full.jpg"
+        diffs = same = None
+        if ref.get("rois") and cam.frame is not None:
+            if f.exists():
+                diffs = vision.slot_diffs(cam.frame, cv2.imread(str(f)), ref["rois"])
+            if full.exists():  # 원래 약통 사진과 다른 정도
+                same = vision.slot_diffs(cam.frame, cv2.imread(str(full)), ref["rois"])
+        home = robot.load_poses()["poses"].get("home", {})
+        at_home = bool(home) and all(abs(ctl.last.get(k, 1e9) - v) < 1 for k, v in home.items())
+        return {"has_empty": f.exists(), "rois": ref.get("rois"), "empty_below": ref.get("empty_below"),
+                "full_above": ref.get("full_above"), "diffs": diffs, "at_home": at_home,
+                "has_full": full.exists(), "same_diffs": same, "same_below": ref.get("same_below"), "other_above": ref.get("other_above"),
+                "frame": [vision.FRAME_W, vision.FRAME_H]}
+
+    @app.post("/calib/rois")
+    async def calib_rois(request: Request):
+        rois = await request.json()
+        ok = isinstance(rois, dict) and set(rois) == set(vision.SLOTS) and all(
+            isinstance(r, list) and len(r) == 4 and all(isinstance(v, int) for v in r)
+            and r[0] >= 0 and r[1] >= 0 and r[2] >= 20 and r[3] >= 20
+            and r[0] + r[2] <= vision.FRAME_W and r[1] + r[3] <= vision.FRAME_H for r in rois.values())
+        if not ok:  # 칸 셋이 모두 화면 안에 있어야 한다
+            return JSONResponse({"ok": False}, status_code=400)
+        vision.update_settings(rois={s: rois[s] for s in vision.SLOTS})
+        print(f"칸 영역 저장: {rois}", flush=True)
+        return {"ok": True}
+
+    @app.post("/calib/thresholds")
+    def calib_thresholds(empty_below: float, full_above: float):
+        if not 0 <= empty_below < full_above <= 255:
+            return JSONResponse({"ok": False}, status_code=400)
+        vision.update_settings(empty_below=empty_below, full_above=full_above)
+        print(f"판정 기준 저장: empty_below={empty_below} full_above={full_above}", flush=True)
+        return {"ok": True}
+
+    @app.post("/calib/identity")
+    def calib_identity(same_below: float, other_above: float):
+        if not 0 <= same_below < other_above <= 255:
+            return JSONResponse({"ok": False}, status_code=400)
+        vision.update_settings(same_below=same_below, other_above=other_above)
+        print(f"같은 약통 기준 저장: same_below={same_below} other_above={other_above}", flush=True)
         return {"ok": True}
 
     @app.post("/stop")
@@ -272,6 +327,7 @@ def main():
         server.should_exit = True
 
     cam = Camera()
+    vision.shared_frame = lambda: cam.frame  # 전체 흐름(칸 확인, 성공 확인)도 이 카메라 장면을 쓴다
     server.config.app = make_app(ctl, cam, quit_)
     if "--no-browser" not in sys.argv:  # 다시 켤 때는 열려 있던 페이지가 알아서 새로 고친다
         threading.Timer(1.5, webbrowser.open, [f"http://127.0.0.1:{PORT}"]).start()

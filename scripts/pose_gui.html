@@ -24,6 +24,26 @@
   .panel { background: white; border-radius: 14px; padding: 16px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
   #cam { width: 100%; aspect-ratio: 16 / 9; background: #111; border-radius: 10px; display: block; object-fit: contain; }
   #camerr { color: var(--red); margin: 8px 0 0; }
+  #camwrap { position: relative; }
+  #overlay { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
+  #calib { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; }
+  #calib .why { color: var(--muted); margin: 4px 0 10px; line-height: 1.5; }
+  .card { border: 2px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-top: 8px; line-height: 1.6; opacity: .75; }
+  .card p { margin: 4px 0; }
+  .card.now { border-color: var(--blue); background: #eff6ff; opacity: 1; }
+  .card.done { opacity: 1; }
+  .ct { font-weight: 700; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+  .no { width: 24px; height: 24px; border-radius: 50%; background: var(--line); display: grid; place-items: center; font-size: 13px; }
+  .now .no { background: var(--blue); color: white; }
+  .done .no { background: var(--green); color: white; }
+  .badge { font-size: 13px; font-weight: 700; }
+  .note { color: var(--muted); font-size: 14px; }
+  .live { margin: 4px 0; }
+  .cbtn { padding: 6px 12px; font-weight: 700; background: #e0e7ff; color: #1e3a8a; }
+  .cbtn.on { background: var(--blue); color: white; }
+  #calib input { width: 70px; font: inherit; padding: 4px 6px; }
+  #diffs, #same { display: flex; gap: 8px; margin: 4px 0; }
+  #diffs div, #same div { background: #f9fafb; border-radius: 8px; padding: 4px 12px; font-variant-numeric: tabular-nums; }
   .note { color: var(--muted); font-size: 14px; margin: 8px 0 0; }
   #joints { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin-top: 12px; }
   #joints div { background: #f9fafb; border-radius: 8px; padding: 6px; text-align: center; font-size: 13px; color: var(--muted); }
@@ -81,10 +101,84 @@
 <div id="result"></div>
 <main>
   <section class="panel">
-    <img id="cam" alt="손목 카메라 화면">
+    <div id="camwrap">
+      <img id="cam" alt="손목 카메라 화면">
+      <canvas id="overlay"></canvas>
+    </div>
     <p id="camerr"></p>
     <p class="note">노란 선 위쪽에 트레이가 들어오게 잡으면 그리퍼 손가락에 가리지 않습니다. 아래 굵은 숫자는 보낸 명령, 작은 숫자는 모터가 읽은 실제 위치입니다.</p>
     <div id="joints"></div>
+    <div id="calib">
+      <h2>카메라 칸 판정 맞추기</h2>
+      <p class="why">로봇이 일하기 전과 후에 카메라로 트레이를 찍어, 약통이 칸에 있는지 봅니다. 그러려면 "빈 칸이 어떻게 보이는지"와 "각 칸이 화면 어디인지"를 한 번 알려 줘야 합니다. 아래 다섯 단계를 위에서부터 하세요. 지금 할 단계가 파랗게 표시됩니다.</p>
+
+      <div class="card" id="c1">
+        <div class="ct"><span class="no">1</span> 빈 트레이 사진 찍기 <span class="badge"></span></div>
+        <p>약통 3개를 <b>모두 트레이에서 빼고</b> 누르세요. 팔이 관찰 자세로 가서 사진을 찍습니다. 이 사진이 "빈 칸"의 기준이 됩니다.</p>
+        <button id="snap" class="cbtn">관찰 자세로 가서 빈 트레이 찍기</button>
+      </div>
+
+      <div class="card" id="c2">
+        <div class="ct"><span class="no">2</span> 칸 위치 그리기 <span class="badge"></span></div>
+        <p>위 카메라 화면에서 각 칸이 어디인지 알려 줍니다. 버튼을 누른 뒤 <b>카메라 화면 위에서 마우스로 끌어</b> 그 칸 바닥(약통이 놓이는 곳)을 사각형으로 감싸세요. 칸 벽은 빼고 안쪽만 잡는 게 좋습니다. 하나를 그리면 다음 칸으로 넘어갑니다.</p>
+        <button class="cbtn roi" data-s="S1">S1 그리기 (로봇 쪽 칸)</button>
+        <button class="cbtn roi" data-s="S2">S2 그리기 (가운데)</button>
+        <button class="cbtn roi" data-s="S3">S3 그리기 (먼 칸)</button>
+        <button id="saveRois" class="cbtn">세 칸 저장</button>
+        <div id="roiNote" class="note"></div>
+      </div>
+
+      <div class="card" id="c3">
+        <div class="ct"><span class="no">3</span> 빈 칸일 때 숫자 기록 <span class="badge"></span></div>
+        <p>아래 숫자는 <b>지금 칸이 빈 트레이 사진과 얼마나 다른지</b>입니다. 빈 칸이면 0 근처, 약통이 있으면 커집니다. 관찰 자세에서만 맞는 값이 나옵니다.</p>
+        <div class="live"><span id="homeNote"></span> <button id="goHome" class="cbtn">관찰 자세로 가기</button></div>
+        <div id="diffs"></div>
+        <p>트레이를 <b>빈 채로</b> 두고 누르세요. <button id="recEmpty" class="cbtn">지금 숫자를 "빈 칸 값"으로 기록</button></p>
+      </div>
+
+      <div class="card" id="c4">
+        <div class="ct"><span class="no">4</span> 약통을 놓았을 때 숫자 기록 <span class="badge"></span></div>
+        <p>약통 3개를 <b>제자리(S1 철분약, S2 비타민, S3 마그네슘)에 놓고</b> 숫자가 커진 걸 확인한 뒤 누르세요. <button id="recFull" class="cbtn">지금 숫자를 "찬 칸 값"으로 기록</button></p>
+      </div>
+
+      <div class="card" id="c5">
+        <div class="ct"><span class="no">5</span> 판정 기준 정하기 <span class="badge"></span></div>
+        <div id="recorded" class="note">3, 4단계를 하면 여기에 두 값이 나란히 나옵니다.</div>
+        <p>빈 칸 값들은 모두 아래, 찬 칸 값들은 모두 위에 오도록 두 기준을 넣으세요. 두 기준 사이에 들어오는 애매한 경우만 Qwen-VL에 사진을 보여 주고 묻습니다.</p>
+        <p><input id="lo" type="number" step="0.1" min="0" max="255"> 이하면 <b>빈 칸</b> &nbsp;·&nbsp;
+           <input id="hi" type="number" step="0.1" min="0" max="255"> 이상이면 <b>약통 있음</b>
+           <button id="saveTh" class="cbtn">기준 저장</button></p>
+      </div>
+
+      <h2 style="margin-top:16px">원래 약통인지 맞추기</h2>
+      <p class="why">칸에 약통이 있어도 원래 약(S1 철분약 등)이 아닐 수 있습니다. 그대로 두면 모르는 약통을 원래 약인 줄 알고 줍니다. 그래서 "원래 약통이 어떻게 보이는지"도 알려 줍니다. 원래 약통과 다르면 옮기지 않고 "모르는 약통이 있다"고 말합니다.</p>
+
+      <div class="card" id="c6">
+        <div class="ct"><span class="no">6</span> 원래 약통 사진 찍기 <span class="badge"></span></div>
+        <p>약통 3개를 <b>제자리(S1 철분약, S2 비타민, S3 마그네슘)</b>에 두고 누르세요. 팔이 관찰 자세로 가서 찍습니다.</p>
+        <button id="snapFull" class="cbtn">관찰 자세로 가서 원래 약통 찍기</button>
+        <p>아래 숫자는 <b>지금 칸이 원래 약통 사진과 얼마나 다른지</b>입니다. 같은 약통이면 작고, 다른 약통이면 커집니다.</p>
+        <div id="same"></div>
+        <p>찍은 직후(같은 약통 그대로) 누르세요. <button id="recSame" class="cbtn">지금 숫자를 "같은 약통 값"으로 기록</button></p>
+      </div>
+
+      <div class="card" id="c7">
+        <div class="ct"><span class="no">7</span> 다른 약통 넣어 보기 <span class="badge"></span></div>
+        <p>한 칸의 약통을 <b>예비 약통(초록 뚜껑 또는 남색 뚜껑)으로 바꿔 놓고</b>, 그 칸 버튼을 누르세요. 칸마다 한 번씩 하면 가장 좋습니다(최소 한 칸).</p>
+        <button class="cbtn recOther" data-s="S1">S1에 예비 약통 넣고 기록</button>
+        <button class="cbtn recOther" data-s="S2">S2에 넣고 기록</button>
+        <button class="cbtn recOther" data-s="S3">S3에 넣고 기록</button>
+        <div id="recordedSame" class="note"></div>
+      </div>
+
+      <div class="card" id="c8">
+        <div class="ct"><span class="no">8</span> 같은 약통 기준 정하기 <span class="badge"></span></div>
+        <p>같은 약통 값은 모두 아래, 다른 약통 값은 모두 위에 오도록 넣으세요. 사이 값은 Qwen-VL에 두 사진을 보여 주고 "같은 약통인가?"를 묻습니다. 확실히 같다고 하지 않으면 모르는 약통으로 봅니다.</p>
+        <p><input id="slo" type="number" step="0.1" min="0" max="255"> 이하면 <b>원래 약통</b> &nbsp;·&nbsp;
+           <input id="shi" type="number" step="0.1" min="0" max="255"> 이상이면 <b>모르는 약통</b>
+           <button id="saveId" class="cbtn">기준 저장</button></p>
+      </div>
+    </div>
     <h2 style="margin-top:16px">지금 할 자세 <span id="guidename" class="id"></span></h2>
     <img id="guide" alt="자세 안내 그림" style="width:100%;max-width:760px;border:1px solid var(--line);border-radius:10px;display:none">
   </section>
@@ -153,6 +247,8 @@ function render(s) {
   }).join("");
 
   document.querySelectorAll(".tool").forEach((b) => { b.disabled = busy; });
+  $("#snap").disabled = busy;
+  $("#snapFull").disabled = busy;
   $("#send").disabled = busy;
   $("#modes").textContent = s.modes;
   renderResult(s.result);
@@ -212,6 +308,142 @@ function renderResult(r) {
   $("#result").innerHTML = `<div class="box"><div class="id">"${esc(r.text)}" · ${r.seconds}초 ${r.executed && r.executed.length ? "· 실행: " + esc(r.executed.join(" / ")) : ""}</div>
     <div class="say">${esc(r.message)}</div>${steps || bad ? `<ul>${steps}${bad}</ul>` : ""}</div>`;
 }
+
+// ── 칸 판정 기준 ──────────────────────────────
+const SLOT_COLOR = { S1: "#f472b6", S2: "#f59e0b", S3: "#22d3ee" };
+let calib = null, pendingRois = null, pickSlot = null, drag = null;
+const ov = $("#overlay"), octx = ov.getContext("2d");
+function toFrame(e) {  // 화면 좌표 → 원래 장면(1280×720) 좌표
+  const r = ov.getBoundingClientRect(), [W, H] = calib ? calib.frame : [1280, 720];
+  return [Math.round(((e.clientX - r.left) / r.width) * W), Math.round(((e.clientY - r.top) / r.height) * H)];
+}
+function drawOverlay() {
+  ov.width = ov.clientWidth; ov.height = ov.clientHeight;
+  octx.clearRect(0, 0, ov.width, ov.height);
+  if (!calib) return;
+  const sx = ov.width / calib.frame[0], sy = ov.height / calib.frame[1];
+  const rois = { ...(pendingRois || calib.rois || {}) };
+  if (drag && drag.now) rois[pickSlot] = rect(drag.start, drag.now);
+  for (const [s, [x, y, w, h]] of Object.entries(rois)) {
+    octx.strokeStyle = SLOT_COLOR[s]; octx.lineWidth = 3; octx.strokeRect(x * sx, y * sy, w * sx, h * sy);
+    octx.fillStyle = SLOT_COLOR[s]; octx.font = "bold 18px sans-serif"; octx.fillText(s, x * sx + 6, y * sy + 20);
+  }
+}
+function rect(a, b) { return [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])]; }
+ov.addEventListener("pointerdown", (e) => { if (!pickSlot) return toast("먼저 아래 2단계의 [S1 그리기] 버튼을 누르세요"); drag = { start: toFrame(e) }; ov.setPointerCapture(e.pointerId); });
+ov.addEventListener("pointermove", (e) => { if (drag) { drag.now = toFrame(e); drawOverlay(); } });
+ov.addEventListener("pointerup", (e) => {
+  if (!drag) return;
+  const r = rect(drag.start, toFrame(e)); drag = null;
+  if (r[2] < 20 || r[3] < 20) return toast("너무 작습니다. 칸 하나가 다 들어가게 크게 끄세요");
+  pendingRois = { ...(pendingRois || calib.rois || {}), [pickSlot]: r };
+  const next = ["S1", "S2", "S3"].find((s) => !pendingRois[s]);
+  selectSlot(next || null);
+  $("#roiNote").textContent = next ? `${next} 칸을 그리세요` : "세 칸을 다 그렸습니다. 사각형이 칸 안에 잘 들어갔으면 [세 칸 저장]을 누르세요";
+  drawOverlay();
+});
+function selectSlot(s) { pickSlot = s; document.querySelectorAll(".roi").forEach((b) => b.classList.toggle("on", b.dataset.s === s)); }
+document.querySelectorAll(".roi").forEach((b) => (b.onclick = () => selectSlot(b.dataset.s)));
+$("#snap").onclick = () => { post("/job/snap"); toast("관찰 자세로 가서 빈 트레이를 찍습니다. 트레이를 비워 두세요"); };
+$("#saveRois").onclick = async () => {
+  if (!pendingRois || ["S1", "S2", "S3"].some((s) => !pendingRois[s])) return toast("S1, S2, S3을 모두 그려야 저장됩니다");
+  const r = await fetch("/calib/rois", { method: "POST", headers: { "X-Token": TOKEN, "Content-Type": "application/json" }, body: JSON.stringify(pendingRois) });
+  toast(r.ok ? "칸 영역을 저장했습니다" : `저장하지 못했습니다 (${r.status})`);
+  if (r.ok) { pendingRois = null; $("#roiNote").textContent = ""; }
+};
+let rec = JSON.parse(sessionStorage.getItem("calibRec") || "{}");  // 3, 4단계에서 기록한 숫자 (새로 고쳐도 남게)
+function record(kind) {
+  if (!calib || !calib.diffs) return toast("먼저 1, 2단계를 끝내야 숫자가 나옵니다");
+  if (!calib.at_home) return toast("관찰 자세에서만 맞는 값입니다. [관찰 자세로 가기]를 먼저 누르세요");
+  rec[kind] = calib.diffs; sessionStorage.setItem("calibRec", JSON.stringify(rec));
+  toast(kind === "empty" ? "빈 칸 값을 기록했습니다" : "찬 칸 값을 기록했습니다");
+  renderCalib();
+}
+$("#recEmpty").onclick = () => record("empty");
+$("#recFull").onclick = () => record("full");
+$("#goHome").onclick = () => { post("/job/go?name=home"); toast("관찰 자세로 갑니다"); };
+function renderCalib() {
+  if (!calib) return;
+  const fmt = (o) => Object.entries(o).map(([s, v]) => `${s} ${v.toFixed(1)}`).join(" · ");
+  const done = [calib.has_empty, !!calib.rois, !!rec.empty, !!rec.full, calib.empty_below != null && calib.full_above != null,
+                calib.has_full, !!rec.other, calib.same_below != null && calib.other_above != null];
+  const now = done.indexOf(false);
+  done.forEach((d, i) => {
+    const c = $(`#c${i + 1}`);
+    c.className = `card ${d ? "done" : ""} ${i === now ? "now" : ""}`;
+    c.querySelector(".badge").textContent = d ? "✓ 완료" : i === now ? "← 지금 할 차례" : "";
+    c.querySelector(".badge").style.color = d ? "var(--green)" : "var(--blue)";
+  });
+  let t = "3, 4단계를 하면 여기에 두 값이 나란히 나옵니다.";
+  if (rec.empty || rec.full) {
+    const maxE = rec.empty ? Math.max(...Object.values(rec.empty)) : null, minF = rec.full ? Math.min(...Object.values(rec.full)) : null;
+    t = `빈 칸 값: ${rec.empty ? fmt(rec.empty) + ` (가장 큰 값 <b>${maxE.toFixed(1)}</b>)` : "아직"}<br>찬 칸 값: ${rec.full ? fmt(rec.full) + ` (가장 작은 값 <b>${minF.toFixed(1)}</b>)` : "아직"}`;
+    if (maxE != null && minF != null) t += minF > maxE
+      ? `<br>→ 빈 칸 기준은 ${maxE.toFixed(1)}보다 크게, 약통 기준은 ${minF.toFixed(1)}보다 작게 넣으면 됩니다.`
+      : `<br><b style="color:var(--red)">빈 칸과 찬 칸 값이 겹칩니다. 칸 사각형을 칸 바닥 안쪽으로 다시 그려 보세요.</b>`;
+  }
+  $("#recorded").innerHTML = t;
+  let u = "";
+  if (rec.same || rec.other) {
+    const maxS = rec.same ? Math.max(...Object.values(rec.same)) : null, minO = rec.other ? Math.min(...Object.values(rec.other)) : null;
+    u = `같은 약통 값: ${rec.same ? fmt(rec.same) + ` (가장 큰 값 <b>${maxS.toFixed(1)}</b>)` : "아직"}<br>다른 약통 값: ${rec.other ? fmt(rec.other) + ` (가장 작은 값 <b>${minO.toFixed(1)}</b>)` : "아직"}`;
+    if (maxS != null && minO != null) u += minO > maxS
+      ? `<br>→ 원래 약통 기준은 ${maxS.toFixed(1)}보다 크게, 모르는 약통 기준은 ${minO.toFixed(1)}보다 작게 넣으면 됩니다.`
+      : `<br><b style="color:var(--red)">같은 약통과 다른 약통 값이 겹칩니다. 겹치는 구간은 Qwen-VL이 판단하게 기준 사이를 넓게 두세요.</b>`;
+  }
+  $("#recordedSame").innerHTML = u;
+}
+
+$("#snapFull").onclick = () => { post("/job/snap?name=full"); toast("관찰 자세로 가서 원래 약통을 찍습니다"); };
+$("#recSame").onclick = () => {
+  if (!calib || !calib.same_diffs) return toast("먼저 [관찰 자세로 가서 원래 약통 찍기]를 누르세요");
+  if (!calib.at_home) return toast("관찰 자세에서만 맞는 값입니다");
+  rec.same = calib.same_diffs; sessionStorage.setItem("calibRec", JSON.stringify(rec)); toast("같은 약통 값을 기록했습니다"); renderCalib();
+};
+document.querySelectorAll(".recOther").forEach((b) => (b.onclick = () => {
+  if (!calib || !calib.same_diffs) return toast("먼저 6단계를 끝내세요");
+  if (!calib.at_home) return toast("관찰 자세에서만 맞는 값입니다");
+  rec.other = { ...(rec.other || {}), [b.dataset.s]: calib.same_diffs[b.dataset.s] };
+  sessionStorage.setItem("calibRec", JSON.stringify(rec)); toast(`${b.dataset.s}의 다른 약통 값을 기록했습니다`); renderCalib();
+}));
+$("#saveId").onclick = () => {
+  const lo = parseFloat($("#slo").value), hi = parseFloat($("#shi").value);
+  if (!(lo >= 0 && hi > lo && hi <= 255)) return toast("원래 약통 기준은 모르는 약통 기준보다 작아야 합니다");
+  post(`/calib/identity?same_below=${lo}&other_above=${hi}`); toast(`기준 저장: ${lo} 이하 원래 약통, ${hi} 이상 모르는 약통`);
+};
+
+$("#saveTh").onclick = () => {
+  const lo = parseFloat($("#lo").value), hi = parseFloat($("#hi").value);
+  if (!(lo >= 0 && hi > lo && hi <= 255)) return toast("빈 칸 기준은 찬 칸 기준보다 작아야 합니다");
+  post(`/calib/thresholds?empty_below=${lo}&full_above=${hi}`); toast(`기준 저장: ${lo} 이하 빈 칸, ${hi} 이상 찬 칸`);
+};
+async function pollCalib() {
+  try {
+    calib = await (await fetch("/calib")).json();
+        $("#homeNote").textContent = calib.at_home ? "✓ 지금 관찰 자세입니다" : "지금은 관찰 자세가 아니라 숫자가 맞지 않습니다";
+    $("#goHome").style.display = calib.at_home ? "none" : "";
+    renderCalib();
+    $("#homeNote").style.color = calib.at_home ? "var(--green)" : "var(--red)";
+    const d = calib.diffs, lo = calib.empty_below, hi = calib.full_above;
+    $("#diffs").innerHTML = d ? Object.entries(d).map(([s, v]) => {
+      const verdict = lo == null || hi == null ? "" : v <= lo ? " 빈 칸" : v >= hi ? " 찬 칸" : " 애매(VL)";
+      return `<div><b style="color:${SLOT_COLOR[s]}">${s}</b> ${v.toFixed(1)}${verdict}</div>`;
+    }).join("") : "<div>1, 2단계를 끝내면 숫자가 나옵니다</div>";
+    const sd = calib.same_diffs, slo = calib.same_below, shi = calib.other_above;
+    $("#same").innerHTML = sd ? Object.entries(sd).map(([s, v]) => {
+      const verdict = slo == null || shi == null ? "" : v <= slo ? " 원래 약통" : v >= shi ? " 모르는 약통" : " 애매(VL)";
+      return `<div><b style="color:${SLOT_COLOR[s]}">${s}</b> ${v.toFixed(1)}${verdict}</div>`;
+    }).join("") : "<div>원래 약통 사진을 찍으면 숫자가 나옵니다</div>";
+    if (document.activeElement !== $("#slo") && slo != null) $("#slo").value = slo;
+    if (document.activeElement !== $("#shi") && shi != null) $("#shi").value = shi;
+    if (document.activeElement !== $("#lo") && lo != null) $("#lo").value = lo;
+    if (document.activeElement !== $("#hi") && hi != null) $("#hi").value = hi;
+    if (!drag) drawOverlay();
+  } catch {}
+  setTimeout(pollCalib, 700);
+}
+pollCalib();
+window.addEventListener("resize", drawOverlay);
 
 $("#steps").onclick = (e) => {
   const b = e.target.closest("button");
