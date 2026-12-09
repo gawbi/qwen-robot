@@ -13,8 +13,8 @@
 
 | 사람 | 아침 | 점심 | 저녁 |
 |---|---|---|---|
-| A | 혈압약 솔빛 `obj_bp_solbit` | 영양제 해담 `obj_vitamin_haedam` | 혈압약 솔빛 `obj_bp_solbit`, 영양제 해담 `obj_vitamin_haedam` |
-| B | 안약 맑음 `obj_eyedrop_malgeum` | 없음 | 안약 맑음 `obj_eyedrop_malgeum` |
+| A | 철분약 솔빛 `obj_iron_solbit` | 비타민 해담 `obj_vitamin_haedam` | 철분약 솔빛 `obj_iron_solbit`, 비타민 해담 `obj_vitamin_haedam` |
+| B | 마그네슘 맑음 `obj_magnesium_malgeum` | 없음 | 마그네슘 맑음 `obj_magnesium_malgeum` |
 
 ## 지켜야 할 것
 

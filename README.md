@@ -136,6 +136,15 @@ python -m src.cli          # 대화형. .env의 모드 값을 그대로 쓴다
 
 집기와 놓기는 학습한 정책이 아니라, 리더 암으로 기록한 자세 사이를 관절 보간으로 움직이는 방식이다(`src/robot.py`). 팔 관절 최고 속도는 `.env`의 `ROBOT_MAX_SPEED_DEG_S`(기본 18°/s)를 넘지 않는다. 실물에는 `ROBOT_MODE=real`, `CAMERA_MODE=real`일 때만 연결한다.
 
+### 0. 시작 전에: 그리퍼 영점 확인
+
+그리퍼 모터 영점이 가끔 풀린다(닫힌 그리퍼가 0이 아니라 +359도쯤으로 읽히고, 닫으라고 해도 닫히지 않는다). 원인은 아직 모르고, 전원을 껐다 켜도 유지되는 것은 확인했다. 연결할 때 이 값을 검사해서 풀려 있으면 움직이기 전에 멈춘다. 팔이 앉은 자세이고 자세 화면이 꺼진 상태에서:
+
+```bash
+python -m scripts.grip_zero          # 닫힌 그리퍼가 0 근처로 읽히는지 본다
+python -m scripts.grip_zero --zero   # 아니면 그리퍼를 손으로 끝까지 닫아 두고 실행한다. 그 자리를 0으로 저장한다
+```
+
 ### 1. 자세 기록 (팔로워와 리더를 연결하고)
 
 ```bash
@@ -145,17 +154,17 @@ ROBOT_MODE=real python -m scripts.record_poses
 
 - 시작하면 팔로워가 리더의 지금 자세로 천천히 간다. 그동안 리더를 움직이지 않는다. 그 뒤로는 리더를 그대로 따라 움직인다.
 - 팔을 원하는 자세에 두고 이름을 친 뒤 Enter를 누르면 `data/poses.yaml`에 저장된다. 같은 이름을 다시 치면 덮어쓴다.
-- 자세는 9개다: `home`, `S1_above`, `S1_grasp`, `S2_above`, `S2_grasp`, `S3_above`, `S3_grasp`, `basket_yellow_above`, `basket_gray_above`.
+- 자세는 13개다: `home`, `S1_above`, `S1_grasp`, `S2_above`, `S2_grasp`, `S3_above`, `S3_grasp`, 바구니마다 `basket_xxx_S1_above`, `basket_xxx_S2_above`, `basket_xxx_S3_above`.
   - `home`은 손목 카메라로 트레이 3칸이 한 화면에 들어오는 관찰 자세다.
   - `Sn_grasp`는 그리퍼를 벌린 채 손가락이 약통 양옆에 온 자세, `Sn_above`는 거기서 손목 방향을 그대로 두고 약통 높이보다 위로 올린 자세다.
-  - `basket_xxx_above`는 약통을 놓아도 되는 바구니 위 자세다.
-- 잡기 방식은 3개다: `grasp_small`, `grasp_medium`, `grasp_large`. 그 약통을 잡기 직전만큼 그리퍼를 벌린 채로 이름을 친다. 닫는 값은 기록하지 않는다. 닫을 때는 끝까지 닫으라고 명령하고, 쥐는 힘은 드라이버가 제한한다.
+  - `basket_xxx_Sn_above`는 Sn 칸에서 꺼낸 약통을 놓는 바구니 안 자리 위 자세다. 약통마다 자리가 달라서 한 사람이 여러 통을 받아도 겹치지 않는다. 자리끼리 중심을 7cm쯤 띄운다.
+- 잡기 방식은 물체 카드에 적힌 것만 기록한다(지금은 `grasp_medium` 하나). 그 약통을 잡기 직전만큼 그리퍼를 벌린 채로 이름을 친다. 닫는 값은 기록하지 않는다. 닫을 때는 끝까지 닫으라고 명령하고, 쥐는 힘은 드라이버가 제한한다.
 - `q`를 치면 끝난다. 팔이 앉은 자세로 천천히 돌아간 뒤 토크가 꺼진다.
 
 ### 2. 약통 없이 천천히 가 보기
 
 ```bash
-ROBOT_MODE=real python -m scripts.record_poses --replay home S1_above S1_grasp S1_above basket_yellow_above home
+ROBOT_MODE=real python -m scripts.record_poses --replay home S1_above S1_grasp S1_above basket_yellow_S1_above home
 ```
 
 Enter를 누를 때마다 한 자세씩 간다. Ctrl+C를 누르면 그만두고 앉은 자세로 돌아간다. 처음에는 아래 세 가지를 본다.

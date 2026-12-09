@@ -9,10 +9,10 @@ from src.knowledge import DOCS
 
 ITEMS = [json.loads(line) for line in (config.ROOT / "eval" / "instructions.jsonl").read_text(encoding="utf-8").splitlines()
          if line.strip()]
-STEP = {"action": "move", "object": "obj_bp_solbit", "from": "S1", "reason": "A의 아침 약이다.",
+STEP = {"action": "move", "object": "obj_iron_solbit", "from": "S1", "reason": "A의 아침 약이다.",
         "to": "basket_yellow", "grasp": "grasp_medium", "sources": ["rules/house_demo.md"]}
 GOOD = {"person": "person_a", "steps": [STEP], "message": "드릴게요."}
-SLOTS = {"S1": "obj_bp_solbit", "S2": "obj_vitamin_haedam", "S3": "obj_eyedrop_malgeum"}
+SLOTS = {"S1": "obj_iron_solbit", "S2": "obj_vitamin_haedam", "S3": "obj_magnesium_malgeum"}
 ARGS = dict(person="person_a", time="아침", slots=SLOTS, sources={"rules/house_demo.md"})
 
 
@@ -55,8 +55,8 @@ def test_good_plan_passes():
     (_with(to="basket_gray"), "[4]"),
     ({**GOOD, "steps": [STEP, STEP]}, "[5]"),
     (_with(grasp="grasp_large"), "[6]"),
-    (_with(sources=["objects/obj_bp_solbit.md"]), "[7]"),
-    (_with(object="obj_eyedrop_malgeum", **{"from": "S3"}, grasp="grasp_small"), "[8]"),
+    (_with(sources=["objects/obj_iron_solbit.md"]), "[7]"),
+    (_with(object="obj_magnesium_malgeum", **{"from": "S3"}), "[8]"),
     ("JSON이 아닌 답", "[1]"),
 ])
 def test_each_constraint_is_caught(plan, rule):
@@ -99,11 +99,11 @@ def test_parse_lite_strips_index_path(first_line):
 
 def test_search_for_fetches_cards_named_in_rules(monkeypatch):
     results = iter([
-        [{"source": "rules/house_demo.md", "content": "솔빛 `obj_bp_solbit`", "score": 1},
+        [{"source": "rules/house_demo.md", "content": "솔빛 `obj_iron_solbit`", "score": 1},
          {"source": "actions.md", "content": "예시 obj_sample_a", "score": 0.5}],
-        [{"source": "rules/house_demo.md", "content": "솔빛 `obj_bp_solbit`", "score": 1},
-         {"source": "objects/obj_bp_solbit.md", "content": "카드", "score": 0.5}]])
+        [{"source": "rules/house_demo.md", "content": "솔빛 `obj_iron_solbit`", "score": 1},
+         {"source": "objects/obj_iron_solbit.md", "content": "카드", "score": 0.5}]])
     monkeypatch.setattr(retrieval, "search", lambda q, top_k=6: next(results))
     queries, docs = retrieval.search_for("A", "아침")
-    assert queries == ["A 아침 받는 약", "obj_bp_solbit"]
-    assert [d["source"] for d in docs] == ["rules/house_demo.md", "actions.md", "objects/obj_bp_solbit.md"]
+    assert queries == ["A 아침 받는 약", "obj_iron_solbit"]
+    assert [d["source"] for d in docs] == ["rules/house_demo.md", "actions.md", "objects/obj_iron_solbit.md"]

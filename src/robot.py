@@ -19,18 +19,20 @@ SETTLE_S = 0.5  # 목표에 닿은 뒤 같은 명령을 더 보내는 시간. �
 _stop = threading.Event()
 _arm = None   # 연결된 팔로워
 _last = None  # 마지막으로 보낸 명령. 다음 이동의 시작점이다
+_bus = threading.Lock()  # 자세 유지 스레드와 명령 실행 스레드가 버스에 동시에 쓰지 않게 한다
 
 
 def required() -> tuple[list[str], list[str]]:
     """문서에서 뽑은 (기록해야 할 자세 이름, 잡기 방식 ID). 이름을 코드에 따로 적어 두지 않으려고 문서에서 만든다."""
     baskets = sorted({p["basket"] for p in load_rules().values()})
-    poses = ["home"] + [f"{s}_{k}" for s in SLOTS for k in ("above", "grasp")] + [f"{b}_above" for b in baskets]
+    # 바구니 안 놓는 자리는 꺼낸 칸마다 따로 둔다. 한 사람이 여러 통을 받아도, 앞서 받은 통이 남아 있어도 겹치지 않는다
+    poses = ["home"] + [f"{s}_{k}" for s in SLOTS for k in ("above", "grasp")] + [f"{b}_{s}_above" for b in baskets for s in SLOTS]
     return poses, sorted({c["잡기 방식"] for c in load_cards().values()})
 
 
 def load_poses() -> dict:
     """{"poses": {이름: {"shoulder_pan.pos": 도, ...}}, "grasps": {잡기 방식 ID: 벌릴 때의 그리퍼 값}}"""
-    data = yaml.safe_load(POSES_FILE.read_text(encoding="utf-8")) or {}
+    data = (yaml.safe_load(POSES_FILE.read_text(encoding="utf-8")) if POSES_FILE.exists() else None) or {}
     return {"poses": data.get("poses") or {}, "grasps": data.get("grasps") or {}}
 
 
@@ -42,18 +44,39 @@ def _connect():
         from lerobot_robot_rebot_home import RebotB601HomeFollower, RebotB601HomeFollowerConfig
         arm = RebotB601HomeFollower(RebotB601HomeFollowerConfig(port=config.ROBOT_PORT, motor_family="dm", id=config.ROBOT_ID))
         arm.connect()
-        atexit.register(arm.disconnect)  # 프로그램이 끝나면 앉은 자세로 천천히 돌아간 뒤 토크를 끈다
-        _last = {k: v for k, v in arm.get_observation().items() if k.endswith(".pos")}
-        _arm = arm
+        last = {k: v for k, v in arm.get_observation().items() if k.endswith(".pos")}
+        # 그리퍼 모터 영점이 가끔 풀린다(닫힘이 0이 아니라 +359도쯤으로 읽힌다. 원인 미확인, 전원을 껐다 켜도 유지는 됨). 그대로 쓰면 그리퍼가 닫히지 않는다
+        if not -340 <= last[GRIPPER] <= 15:
+            arm.disconnect()  # 앉은 자세로 돌아가 토크를 끈다
+            raise RuntimeError(f"그리퍼 값 {last[GRIPPER]:+.1f}°: 영점이 풀렸다. 그리퍼를 손으로 끝까지 닫고 python -m scripts.grip_zero --zero")
+        atexit.register(disconnect)  # 프로그램이 끝나면 앉은 자세로 천천히 돌아간 뒤 토크를 끈다
+        _last, _arm = last, arm
     return _arm
+
+
+def disconnect():
+    """앉은 자세로 천천히 돌아간 뒤 토크를 끈다. 여러 번 불러도 된다. 스레드를 쓰는 프로그램은 끝나기 전에 직접 부른다."""
+    global _arm
+    if _arm is not None:
+        arm, _arm = _arm, None
+        arm.disconnect()
 
 
 def send(action: dict) -> dict:
     """명령 하나를 바로 보낸다(텔레옵용). 관절 한계에 맞춰 실제로 보낸 값을 돌려준다. 빠진 관절은 마지막 값을 다시 보낸다."""
     global _last
     arm = _connect()
-    _last = arm.send_action({**_last, **action})
+    with _bus:
+        _last = arm.send_action({**_last, **action})
     return _last
+
+
+def observe() -> dict:
+    """모터가 읽어 준 지금 관절값(도). 보낸 명령과 비교해 모터가 따라오는지 볼 때 쓴다."""
+    arm = _connect()
+    with _bus:
+        obs = arm.get_observation()
+    return {k: v for k, v in obs.items() if k.endswith(".pos")}
 
 
 def move_to(target: dict) -> bool:
@@ -95,10 +118,13 @@ def run(steps: list[dict]) -> list[str]:
         return names + ["home"]
     p = load_poses()
     # 움직이기 전에 자세를 모두 찾아 둔다. 빠진 자세 때문에 약통을 든 채 멈추지 않게 한다
-    plans = [[_pose(p["poses"], f"{s['from']}_above"), {GRIPPER: _pose(p["grasps"], s["grasp"])},
-              _pose(p["poses"], f"{s['from']}_grasp"), {GRIPPER: CLOSED}, _pose(p["poses"], f"{s['from']}_above"),
-              _pose(p["poses"], f"{s['to']}_above"), {GRIPPER: _pose(p["grasps"], s["grasp"])}] for s in steps]
-    _pose(p["poses"], "home")
+    # 녹화한 자세만 지난다. 관절값을 섞어 중간 자세를 만들면 역기구학이 없어 팔이 앞뒤로 엉뚱하게 뻗는다(운반 자세로 해 보고 뺐다).
+    # 칸과 바구니 사이는 높은 관찰 자세를 거친다. 바로 가면 대각선 길이 바구니 벽을 쓸고 간다
+    home_pose, plans = _pose(p["poses"], "home"), []
+    for s in steps:
+        above, opened = _pose(p["poses"], f"{s['from']}_above"), {GRIPPER: _pose(p["grasps"], s["grasp"])}
+        plans.append([above, opened, _pose(p["poses"], f"{s['from']}_grasp"), {GRIPPER: CLOSED}, above, home_pose,
+                      _pose(p["poses"], f"{s['to']}_{s['from']}_above"), opened, home_pose])
     done = []
     for name, targets in zip(names, plans):
         if not all(move_to(t) for t in targets):

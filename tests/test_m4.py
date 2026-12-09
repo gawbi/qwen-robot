@@ -10,9 +10,9 @@ import yaml
 from src import config, logger, planner, robot, server, vision
 
 JOINTS = [f"{j}.pos" for j in ("shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_yaw", "wrist_roll")]
-STEP = {"action": "move", "object": "obj_bp_solbit", "from": "S1", "reason": "A의 아침 약이다.",
+STEP = {"action": "move", "object": "obj_iron_solbit", "from": "S1", "reason": "A의 아침 약이다.",
         "to": "basket_yellow", "grasp": "grasp_medium", "sources": ["rules/house_demo.md"]}
-FULL = {"S1": "obj_bp_solbit", "S2": "obj_vitamin_haedam", "S3": "obj_eyedrop_malgeum"}
+FULL = {"S1": "obj_iron_solbit", "S2": "obj_vitamin_haedam", "S3": "obj_magnesium_malgeum"}
 ROIS = {"S1": [20, 50, 160, 200], "S2": [220, 50, 160, 200], "S3": [420, 50, 160, 200]}
 
 
@@ -36,6 +36,9 @@ def isolated(monkeypatch, tmp_path):
 class FakeArm:
     def __init__(self):
         self.sent = []
+
+    def get_observation(self):
+        return dict(self.sent[-1]) if self.sent else {}
 
     def send_action(self, action):
         self.sent.append(dict(action))
@@ -63,8 +66,10 @@ def write_poses(skip=()):
 
 def test_required_names_come_from_docs():
     assert robot.required() == (
-        ["home", "S1_above", "S1_grasp", "S2_above", "S2_grasp", "S3_above", "S3_grasp", "basket_gray_above", "basket_yellow_above"],
-        ["grasp_large", "grasp_medium", "grasp_small"])
+        ["home", "S1_above", "S1_grasp", "S2_above", "S2_grasp", "S3_above", "S3_grasp",
+         "basket_gray_S1_above", "basket_gray_S2_above", "basket_gray_S3_above",
+         "basket_yellow_S1_above", "basket_yellow_S2_above", "basket_yellow_S3_above"],
+        ["grasp_medium"])
 
 
 def test_move_stays_under_speed_cap_and_reaches_target(arm):
@@ -94,17 +99,30 @@ def test_run_follows_documented_pick_sequence(monkeypatch):
     poses, g, went = write_poses(), robot.GRIPPER, []
     monkeypatch.setattr(config, "ROBOT_MODE", "real")
     monkeypatch.setattr(robot, "move_to", lambda t: went.append(t) or True)
-    assert robot.run([STEP]) == ["move obj_bp_solbit S1→basket_yellow grasp_medium", "home"]
-    assert went == [poses["S1_above"], {g: -120.0}, poses["S1_grasp"], {g: 0.0}, poses["S1_above"],
-                    poses["basket_yellow_above"], {g: -120.0}, poses["home"]]
+    assert robot.run([STEP]) == ["move obj_iron_solbit S1→basket_yellow grasp_medium", "home"]
+    assert went == [poses["S1_above"], {g: -120.0}, poses["S1_grasp"], {g: 0.0}, poses["S1_above"], poses["home"],
+                    poses["basket_yellow_S1_above"], {g: -120.0}, poses["home"], poses["home"]]  # 마지막 home은 이미 와 있어 바로 끝난다
+    assert all(set(t) == {g} or t in poses.values() for t in went)  # 녹화한 자세만 지난다
+
+
+def test_two_bottles_to_one_basket_use_different_spots(monkeypatch):
+    """A 저녁처럼 한 바구니에 두 통을 놓으면 통마다 자리가 달라 겹치지 않는다."""
+    poses, went = write_poses(), []
+    monkeypatch.setattr(config, "ROBOT_MODE", "real")
+    monkeypatch.setattr(robot, "move_to", lambda t: went.append(t) or True)
+    second = {**STEP, "object": "obj_vitamin_haedam", "from": "S2"}
+    assert robot.run([STEP, second])[-1] == "home"
+    drops = [went[6], went[15]]  # move마다 목표 9개 중 일곱째(색인 6)가 바구니 자리
+    assert went[5] == went[8] == went[14] == poses["home"]  # 칸과 바구니 사이는 관찰 자세를 거친다
+    assert drops == [poses["basket_yellow_S1_above"], poses["basket_yellow_S2_above"]] and drops[0] != drops[1]
 
 
 def test_missing_pose_is_reported_before_any_motion(monkeypatch):
-    write_poses(skip=["basket_yellow_above"])
+    write_poses(skip=["basket_yellow_S1_above"])
     went = []
     monkeypatch.setattr(config, "ROBOT_MODE", "real")
     monkeypatch.setattr(robot, "move_to", lambda t: went.append(t) or True)
-    with pytest.raises(RuntimeError, match="basket_yellow_above"):
+    with pytest.raises(RuntimeError, match="basket_yellow_S1_above"):
         robot.run([STEP])
     assert went == []
 
@@ -197,9 +215,9 @@ def logged(tmp_path, step):
 def test_retries_only_the_step_whose_slot_is_still_full(monkeypatch, tmp_path):
     runs = camera_sees(monkeypatch, {**FULL, "S2": None}, {**FULL, "S1": None, "S2": None})
     r = server.handle("A 저녁약 좀 줄래?")
-    assert sorted(runs[0]) == ["obj_bp_solbit", "obj_vitamin_haedam"] and runs[1] == ["obj_bp_solbit"]
+    assert sorted(runs[0]) == ["obj_iron_solbit", "obj_vitamin_haedam"] and runs[1] == ["obj_iron_solbit"]
     assert r["message"] == r["plan"]["message"]
-    assert [v["failed"] for v in logged(tmp_path, "verify")] == [["obj_bp_solbit"], []]
+    assert [v["failed"] for v in logged(tmp_path, "verify")] == [["obj_iron_solbit"], []]
 
 
 def test_says_what_failed_after_one_retry(monkeypatch):
@@ -215,3 +233,147 @@ def test_stop_during_planning_blocks_the_run_until_next_command(monkeypatch):
     assert r["message"] == "멈췄어요." and r["executed"] == ["stop"]
     monkeypatch.setattr(planner, "plan", plan)
     assert server.handle("A인데 아침약 줘")["executed"][-1] == "home"
+
+
+# ── 자세 기록 GUI ─────────────────────────────────────
+
+def test_gui_controller_follow_save_go_stop(arm):
+    from scripts.pose_gui import Controller
+
+    class Leader:
+        action = {**pose(30), robot.GRIPPER: -100.0}
+
+        def get_action(self):
+            return dict(self.action)
+
+    leader = Leader()
+    ctl = Controller(leader)
+    ctl.tick()
+    assert arm.sent[-1] == {**pose(0), robot.GRIPPER: 0.0}  # 켜자마자는 지금 자세를 유지한다
+    ctl.jobs.put(("follow",))
+    ctl.tick()
+    assert ctl.following and arm.sent[-1] == leader.action  # 천천히 리더 자세로 간 뒤 따라간다
+    ctl.jobs.put(("save", "home"))
+    ctl.jobs.put(("save", "grasp_medium"))
+    ctl.tick()
+    ctl.tick()
+    saved = robot.load_poses()
+    assert saved["poses"]["home"] == pose(30) and saved["grasps"]["grasp_medium"] == -100.0
+    leader.action = {**pose(-20), robot.GRIPPER: 0.0}
+    ctl.jobs.put(("go", "home"))
+    ctl.tick()
+    assert not ctl.busy and not ctl.following and arm.sent[-1][JOINTS[0]] == 30.0  # 리더가 움직여도 저장한 자세로 간다
+    ctl.jobs.put(("grip", "close"))
+    ctl.tick()
+    assert arm.sent[-1][robot.GRIPPER] == robot.CLOSED and arm.sent[-1][JOINTS[0]] == 30.0  # 그리퍼만 닫는다
+    ctl.jobs.put(("rest", None))
+    ctl.tick()
+    assert all(v == 0.0 for v in arm.sent[-1].values()) and not ctl.busy  # 앉은 자세는 전부 0도
+    went = []
+    real_run = robot.run
+    robot.run = lambda steps: went.append(steps) or ["home"]
+    real_home, robot.home = robot.home, lambda: went.append("home") or True
+    try:
+        ctl.jobs.put(("pick", "S2:basket_gray"))
+        ctl.tick()
+    finally:
+        robot.run, robot.home = real_run, real_home
+    assert went == ["home", [{"object": "obj_vitamin_haedam", "from": "S2", "to": "basket_gray", "grasp": "grasp_medium"}]]
+    assert ctl.state.startswith("집기 시험 끝") and not ctl.busy
+    ctl.stop()
+    n = len(arm.sent)
+    ctl.tick()
+    assert len(arm.sent) == n + 1 and arm.sent[-1] == arm.sent[-2]  # 멈춰도 그 자리를 유지하는 명령은 계속 보낸다
+
+
+def test_gui_page_lists_every_pose_and_queues_jobs():
+    from fastapi.testclient import TestClient
+
+    from scripts import pose_gui
+
+    class Ctl:
+        state, following, last, measured, busy = "리더를 따라가는 중", True, {**pose(0), robot.GRIPPER: 0.0}, {}, False
+        result, commands = None, []
+
+        def command(self, text):
+            self.commands.append(text)
+        jobs, stopped = __import__("queue").Queue(), 0
+
+        def stop(self):
+            self.stopped += 1
+
+    class Cam:
+        error, jpeg = None, None
+
+    ctl = Ctl()
+    client = TestClient(pose_gui.make_app(ctl, Cam(), lambda: None))
+    page = client.get("/").text
+    assert "리더 따라가기" in page
+    s = client.get("/state").json()
+    assert f'const TOKEN = "{s["session"]}"' in page
+    assert s["busy"] is False  # 리더를 따라가는 중에도 저장할 수 있어야 한다
+    assert all(client.get(f"/guide/{x['name']}.png").status_code == 200 for x in s["steps"])  # 모든 자세에 안내 그림이 있다
+    assert client.get("/guide/..%2F..%2Fsrc%2Fconfig.png").status_code == 404
+    assert client.post("/job/go?name=home").status_code == 403  # 토큰 없는 요청(다른 사이트)은 막는다
+    assert client.post("/stop", headers={"X-Token": "x"}).status_code == 403
+    assert client.get("/state", headers={"host": "evil.example:8765"}).status_code == 403
+    assert ctl.jobs.empty() and ctl.stopped == 0
+    client.headers["X-Token"] = s["session"]
+    poses, grasps = robot.required()
+    assert sorted(x["name"] for x in s["steps"]) == sorted(poses + grasps) and not any(x["saved"] for x in s["steps"])
+    assert [x["name"] for x in s["steps"][:5]] == ["home", "grasp_medium", "S1_grasp", "S1_above", "basket_yellow_S1_above"]
+    assert client.get("/guide/basket_gray_S3_above.png").status_code == 200  # 바구니 자리는 바구니 그림을 같이 쓴다
+    assert client.post("/job/go?name=../../etc").status_code == 400  # 모르는 이름은 받지 않는다
+    assert client.post("/job/pick?name=S9:basket_yellow").status_code == 400
+    assert client.post("/job/pick?name=S1:basket_yellow").status_code == 200  # 맞는 이름은 받는다
+    assert client.post("/job/rest").status_code == 200 and client.post("/job/grip?name=close").status_code == 200
+    while not ctl.jobs.empty():
+        ctl.jobs.get()
+    assert client.post("/command?text=%20").status_code == 400 and client.post(f"/command?text={'가' * 201}").status_code == 400
+    assert client.post("/command?text=A인데 저녁약 줘").status_code == 200 and ctl.busy
+    assert client.post("/command?text=B야 아침약").status_code == 409  # 앞 명령이 끝나기 전에는 받지 않는다
+    ctl.busy = False
+    client.post("/job/save?name=home")
+    client.post("/job/follow")
+    client.post("/stop")
+    assert [ctl.jobs.get(), ctl.jobs.get()] == [("save", "home"), ("follow",)] and ctl.stopped == 1
+
+
+def test_gui_command_runs_full_flow_and_keeps_result(monkeypatch):
+    """화면의 명령 입력은 CLI와 같은 server.handle을 부르고, 결과를 화면에 남긴 뒤 busy를 푼다."""
+    from scripts import pose_gui
+
+    ctl = pose_gui.Controller.__new__(pose_gui.Controller)
+    ctl.following, ctl.busy, ctl.result, ctl.state = True, True, None, ""
+    plan = {"steps": [{**STEP, "reason": "아침약", "sources": ["rules/house_demo.md"]}], "message": "드릴게요"}
+    monkeypatch.setattr(pose_gui, "handle", lambda text: {"message": "드릴게요", "plan": plan, "violations": [], "executed": ["move", "home"], "sources": []})
+    ctl.command("A인데 아침약 줘")
+    assert ctl.result["message"] == "드릴게요" and ctl.result["steps"] == plan["steps"] and not ctl.busy and not ctl.following
+
+    def boom(text):
+        raise RuntimeError("Qwen 403")
+    monkeypatch.setattr(pose_gui, "handle", boom)
+    ctl.busy = True
+    ctl.command("A인데 아침약 줘")
+    assert ctl.state == "오류: Qwen 403" and not ctl.busy  # 오류가 나도 다음 명령을 받을 수 있다
+
+
+def test_connect_refuses_when_gripper_zero_is_lost(monkeypatch):
+    """전원을 껐다 켜서 그리퍼 영점이 풀리면(닫힘이 +359도) 움직이기 전에 멈추고 앉은 자세로 돌려놓는다."""
+    import sys
+    import types
+    calls = []
+
+    class Arm:
+        def __init__(self, cfg): pass
+        def connect(self): calls.append("connect")
+        def disconnect(self): calls.append("disconnect")
+        def get_observation(self): return {**pose(0), robot.GRIPPER: 359.5}
+
+    monkeypatch.setitem(sys.modules, "lerobot_robot_rebot_home",
+                        types.SimpleNamespace(RebotB601HomeFollower=Arm, RebotB601HomeFollowerConfig=lambda **kw: kw))
+    monkeypatch.setattr(config, "ROBOT_MODE", "real")
+    monkeypatch.setattr(robot, "_arm", None)
+    with pytest.raises(RuntimeError, match="scripts.grip_zero"):
+        robot._connect()
+    assert calls == ["connect", "disconnect"] and robot._arm is None
