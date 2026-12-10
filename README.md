@@ -216,6 +216,7 @@ QWEN_MODE=mock AUTORAG_MODE=lite python -m src.cli --once "A인데 아침약 줘
 python -m src.cli          # 대화형. .env의 모드 값을 그대로 쓴다
 ```
 
+- 명령마다 `[AutoRAG]`, `[Qwen]` 호출 줄이 찍힌다. 어떤 검색어로 무엇을 찾았고, 어느 모델이 몇 초, 몇 토큰으로 계획했는지 보인다. 모의 검색일 때는 `[검색 모의]`로 찍힌다.
 - `QWEN_MODE=mock`은 규칙 표에서 바로 정답 계획을 만든다. Qwen 없이 흐름과 평가 정답을 확인할 때 쓴다.
 - 검색어는 말 그대로가 아니라 "A 아침 받는 약"처럼 다시 만들고, 규칙에 나온 물체의 카드가 결과에 없으면 물체 ID로 한 번 더 찾는다(`src/retrieval.py`).
 - 검증기(`src/validator.py`)가 `docs/actions.md`의 제약 8개를 검사한다. 어기면 위반 문장을 붙여 Qwen에게 한 번 더 계획하게 하고, 그래도 어기면 실행하지 않는다.
