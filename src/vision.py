@@ -1,14 +1,17 @@
 """손목 카메라로 칸 상태를 읽는다. 팔이 기본 자세(관찰 자세)에 있을 때만 부른다.
 real은 빈 칸 기준 사진(data/empty_slots/)과 칸별로 비교하고, 애매한 칸만 Qwen-VL에 묻는다. 깊이는 쓰지 않는다."""
 import base64
+import json
+import re
 import time
+from datetime import datetime
 from pathlib import Path
 
 import cv2
 import numpy as np
 import yaml
 
-from src import config
+from src import config, logger
 from src.config import ROOT
 from src.knowledge import load_cards
 
@@ -19,8 +22,17 @@ shared_frame = None  # 다른 프로그램(자세 화면)이 카메라를 이미
 UNKNOWN = "모르는 물체"  # 칸은 찼는데 그 칸의 원래 약통이 아닐 때. 물체 카드가 없으니 옮기지 않는다
 VL_QUESTION = ("두 사진은 약통 트레이의 같은 칸을 위에서 찍은 것이다. 첫째 사진은 칸이 비어 있을 때다. "
                "둘째 사진의 칸에 물체가 놓여 있으면 yes, 첫째 사진처럼 비어 있으면 no. 한 단어로만 답하라.")
-SAME_QUESTION = ("두 사진은 약통 트레이의 같은 칸을 위에서 찍은 것이다. 첫째 사진은 원래 약통이 놓였을 때다. "
-                 "둘째 사진의 약통이 첫째와 같은 약통(뚜껑 색, 병 색, 모양이 같음)이면 yes, 다른 약통이면 no. 한 단어로만 답하라.")
+IDENTITY_QUESTION = (
+    "첫째 그림은 약통 트레이의 견본이다. 칸마다 그 칸의 원래 약통이 놓여 있다. 둘째 그림은 지금 트레이다.\n"
+    "두 그림 모두 칸 이름(S1, S2, S3)이 칸 오른쪽에 적혀 있다. S1이 카메라에 가장 가깝고(그림 아래), S3이 가장 멀다(그림 위). "
+    "카메라가 비스듬히 내려다봐서 약통의 뚜껑은 그 칸 이름보다 조금 위쪽에 보이고, 뒤 칸 약통의 아랫부분을 가린다.\n"
+    "칸마다 원래 약통:\n{cards}\n"
+    "물어보는 칸: {slots}. 칸마다 지금 놓인 약통이 그 칸의 원래 약통과 같은지 뚜껑 색, 병 색, 라벨 색으로 판단하라. "
+    # 관찰 자세에서 S3 뚜껑이 화면 위로 잘려서, 이 문장이 없으면 원래 약통도 계속 different가 나왔다(2026-12-09 21:46)
+    "그림 위 끝에서 잘려 뚜껑이 보이지 않는 약통은 보이는 부분(병 색, 라벨 색)만으로 판단하고, 뚜껑이 안 보인다는 이유로 different라고 하지 않는다. "
+    "사람이 다시 놓아서 조금 밀리거나 돌아간 것은 같은 약통이다. 다른 칸의 원래 약통이 옮겨져 와 있거나 처음 보는 약통이면 different다.\n"
+    '{{"S1": "same" 또는 "different", ...}} 형식의 JSON 하나로만 답하라. 물어본 칸만 넣는다.')
+IDENTITY_MODES = ("off", "vl")  # off: 약통이 있으면 원래 약통으로 본다. vl: Qwen-VL이 원래 약통 사진과 비교한다
 
 
 def camera_source() -> int | str:
@@ -70,7 +82,7 @@ def latest() -> np.ndarray:
 
 def load_settings() -> dict:
     """data/empty_slots/rois.yaml: {"rois": {칸: [x, y, w, h]}, 칸이 찼는지 기준 "empty_below", "full_above",
-    원래 약통인지 기준 "same_below", "other_above"}. 없으면 빈 dict."""
+    원래 약통인지 보는 방법 "identity"(off | vl)}. 없으면 빈 dict."""
     f = EMPTY_DIR / "rois.yaml"
     return (yaml.safe_load(f.read_text(encoding="utf-8")) if f.exists() else None) or {}
 
@@ -78,7 +90,9 @@ def load_settings() -> dict:
 def update_settings(**changes):
     """rois.yaml의 일부 값만 바꾼다. 다시 찍거나 칸을 다시 그려도 사람이 정한 기준값은 지우지 않는다."""
     EMPTY_DIR.mkdir(parents=True, exist_ok=True)
-    data = {"rois": None, "empty_below": None, "full_above": None, "same_below": None, "other_above": None, **load_settings(), **changes}
+    data = {"rois": None, "empty_below": None, "full_above": None, "identity": "off", **load_settings(), **changes}
+    for old in ("same_below", "other_above"):  # 픽셀 비교로 같은 약통을 가르던 기준. 약통을 다시 놓으면 값이 겹쳐서 버렸다
+        data.pop(old, None)
     (EMPTY_DIR / "rois.yaml").write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
 
 
@@ -108,8 +122,9 @@ def load_reference() -> tuple[np.ndarray, dict]:
 
 def read_slots() -> tuple[dict[str, str | None], dict]:
     """({칸: 놓인 물체 ID, UNKNOWN 또는 None}, 로그에 남길 정보). mock은 모든 칸에 원래 약통이 있다고 본다.
-    1) 빈 트레이 사진과 비교해 칸이 찼는지 본다. 2) 찬 칸은 원래 약통 사진과 비교해 그 칸의 원래 약통인지 본다
-    (다 먹은 약통은 사람이 기본 자리에 돌려놓는다). 둘 다 애매할 때만 Qwen-VL에 묻는다."""
+    1) 빈 트레이 사진과 비교해 칸이 찼는지 본다. 애매한 칸만 Qwen-VL에 묻는다.
+    2) identity가 vl이면 찬 칸을 원래 약통 사진과 함께 Qwen-VL에 한 번에 보여 주고 그 칸의 원래 약통인지 묻는다
+    (다 먹은 약통은 사람이 기본 자리에 돌려놓는다). 픽셀 비교는 약통을 다시 놓기만 해도 값이 튀어서 쓰지 않는다."""
     home = {c["기본 자리"]: obj for obj, c in load_cards().items()}
     if config.CAMERA_MODE == "mock":
         return {s: home.get(s) for s in SLOTS}, {}
@@ -117,14 +132,10 @@ def read_slots() -> tuple[dict[str, str | None], dict]:
     lo, hi = ref.get("empty_below"), ref.get("full_above")
     if lo is None or hi is None:
         raise RuntimeError("칸 판정 기준값이 없다. 자세 화면의 [칸 판정 기준]에서 빈 칸과 찬 칸의 차이 값을 보고 기준 두 개를 정한다")
-    same_lo, same_hi = ref.get("same_below"), ref.get("other_above")
-    if same_lo is None or same_hi is None:
-        raise RuntimeError("같은 약통 판정 기준값이 없다. 자세 화면의 [칸 판정 맞추기] 6~8단계에서 정한다")
-    known = load_full_reference()
     frame = capture()
     crop = lambda img, s: img[ref["rois"][s][1]:ref["rois"][s][1] + ref["rois"][s][3], ref["rois"][s][0]:ref["rois"][s][0] + ref["rois"][s][2]]
-    diffs, same = slot_diffs(frame, empty, ref["rois"]), slot_diffs(frame, known, ref["rois"])
-    out, asked, asked_same, tokens = {}, [], [], 0
+    diffs = slot_diffs(frame, empty, ref["rois"])
+    out, asked, tokens = {}, [], 0
     for s in SLOTS:
         d = diffs[s]
         if lo < d < hi:  # 애매한 칸만 Qwen-VL에 묻는다. 못 알아들으면 찼다고 본다
@@ -133,24 +144,87 @@ def read_slots() -> tuple[dict[str, str | None], dict]:
             tokens += used
         else:
             full = d >= hi
-        if not full:
-            out[s] = None
-            continue
-        if same_lo < same[s] < same_hi:  # 원래 약통인지 애매하면 묻는다. 확실히 같다고 하지 않으면 모르는 물체로 본다
-            ok, used = _ask_vl(crop(known, s), crop(frame, s), SAME_QUESTION, lean_yes=False)
-            asked_same.append(s)
-            tokens += used
-        else:
-            ok = same[s] <= same_lo
-        out[s] = home.get(s) if ok else UNKNOWN
-    return out, {"diffs": diffs, "same_diffs": same, "asked_vl": asked, "asked_same": asked_same, "tokens": tokens}
+        out[s] = home.get(s) if full else None
+    detail = {"diffs": diffs, "asked_vl": asked, "identity": ref.get("identity", "off")}
+    filled = [s for s in SLOTS if out[s]]
+    if detail["identity"] == "vl" and filled:
+        same, used, answer, shot = check_identity(frame, load_full_reference(), ref["rois"], filled, source="run")
+        out.update({s: UNKNOWN for s in filled if not same[s]})
+        detail.update(same=same, identity_answer=answer, identity_shot=shot)
+        tokens += used
+    return out, {**detail, "tokens": tokens}
+
+
+def tray_view(img: np.ndarray, rois: dict) -> np.ndarray:
+    """원래 약통인지 볼 때 보내는 그림: 세 칸과 그 위로 솟은 약통까지 트레이 전체를 자르고 칸 오른쪽에 이름표를 붙인다.
+    칸마다 따로 자르면 비스듬한 카메라 때문에 뚜껑은 잘리고 앞 칸 뚜껑이 끼어들어서(2026-12-09 시험 12번) 전체를 보낸다."""
+    out = img.copy()
+    for s, (x, y, w, h) in rois.items():
+        cv2.rectangle(out, (x + w + 6, y + h // 2 - 16), (x + w + 52, y + h // 2 + 14), (255, 255, 255), -1)
+        cv2.putText(out, s, (x + w + 10, y + h // 2 + 8), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 220), 2)
+    xs = [r[0] for r in rois.values()] + [r[0] + r[2] + 60 for r in rois.values()]
+    ys = [r[1] for r in rois.values()] + [r[1] + r[3] for r in rois.values()]
+    x0, x1 = max(0, min(xs) - 80), min(img.shape[1], max(xs) + 20)
+    y0, y1 = max(0, min(ys) - 90), min(img.shape[0], max(ys) + 30)
+    return out[y0:y1, x0:x1]
+
+
+def check_identity(frame: np.ndarray, known: np.ndarray, rois: dict, slots: list[str],
+                   source: str = "test") -> tuple[dict[str, bool], int, str, str | None]:
+    """({칸: 원래 약통인가}, 쓴 토큰 수, Qwen-VL의 답 원문, 기록 번호). 견본 트레이와 지금 트레이 사진 두 장을 물체 카드의 생김새와 함께 한 번에 묻는다.
+    답에 없거나 'same'이 아닌 칸은 원래 약통이 아니라고 본다(다른 약을 주는 것보다 안 주는 게 낫다).
+    보낸 사진과 답은 logs/identity/에 남긴다(source: test는 보정 패널 시험, run은 실제 명령). 나중에 맞았는지 붙여 정답률을 센다."""
+    if config.QWEN_MODE == "mock":
+        return dict.fromkeys(slots, True), 0, "mock", None
+    t = time.perf_counter()
+    from src import planner
+    home = {c["기본 자리"]: c for c in load_cards().values()}
+    cards = "\n".join(f"- {s}: {home[s]['이름']}. {home[s].get('생김새', '')}" for s in SLOTS if s in home)
+    views = [tray_view(img, rois) for img in (known, frame)]
+    images = [{"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(
+        cv2.imencode(".jpg", v)[1].tobytes()).decode()}} for v in views]
+    question = IDENTITY_QUESTION.format(cards=cards, slots=", ".join(slots))
+    r = planner._client().chat.completions.create(
+        model=config.QWEN_VL_MODEL, temperature=0, extra_body=config.QWEN_EXTRA_BODY,
+        messages=[{"role": "user", "content": images + [{"type": "text", "text": question}]}])
+    answer = r.choices[0].message.content.strip()
+    try:
+        parsed = json.loads(answer[answer.index("{"):answer.rindex("}") + 1])
+    except ValueError:  # JSON이 아니면 모두 모르는 약통으로 본다
+        parsed = {}
+    same = {s: str(parsed.get(s, "")).strip().lower() == "same" for s in slots}
+    shot = _save_shot(views, {"source": source, "slots": slots, "same": same, "answer": answer, "tokens": r.usage.total_tokens,
+                              "seconds": round(time.perf_counter() - t, 1), "model": config.QWEN_VL_MODEL, "correct": None})
+    return same, r.usage.total_tokens, answer, shot
+
+
+SHOT_ID = re.compile(r"^\d{8}-\d{6}-\d{3}$")
+
+
+def _save_shot(views: list[np.ndarray], record: dict) -> str:
+    """[견본 | 지금] 사진(.jpg)과 답(.json)을 logs/identity/<번호>에 남기고 번호를 돌려준다."""
+    shot = datetime.now().strftime("%Y%m%d-%H%M%S-%f")[:-3]
+    d = logger.LOG_DIR / "identity"
+    d.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(d / f"{shot}.jpg"), np.hstack([views[0], np.full((views[0].shape[0], 10, 3), 255, np.uint8), views[1]]))
+    (d / f"{shot}.json").write_text(json.dumps({"shot": shot, **record}, ensure_ascii=False, indent=1), encoding="utf-8")
+    return shot
+
+
+def mark_shot(shot: str, correct: bool) -> bool:
+    """사람이 본 결과(맞음/틀림)를 기록에 붙인다. 없는 번호면 False."""
+    f = logger.LOG_DIR / "identity" / f"{shot}.json"
+    if not SHOT_ID.match(shot) or not f.exists():  # 번호 모양만 받는다(경로를 못 넘기게)
+        return False
+    rec = json.loads(f.read_text(encoding="utf-8"))
+    f.write_text(json.dumps({**rec, "correct": correct}, ensure_ascii=False, indent=1), encoding="utf-8")
+    return True
 
 
 def _ask_vl(ref: np.ndarray, now: np.ndarray, question: str, lean_yes: bool) -> tuple[bool, int]:
-    """애매한 칸을 기준 사진(빈 칸 또는 원래 약통)과 나란히 보여 주고 묻는다. (답이 yes인가, 쓴 토큰 수)
+    """애매한 칸을 빈 칸 기준 사진과 나란히 보여 주고 묻는다. (답이 yes인가, 쓴 토큰 수)
     위에서 보면 약통은 그냥 원이라서 한 장만 주면 알아보지 못한다. 그래서 기준 사진과 비교하게 한다.
-    답이 분명하지 않거나 Qwen을 못 쓰면 lean_yes 쪽으로 본다. 칸이 찼는지는 yes(못 꺼냈는데 성공이라고 말하지 않게),
-    원래 약통인지는 no(다른 약을 주지 않게)."""
+    답이 분명하지 않거나 Qwen을 못 쓰면 lean_yes 쪽으로 본다(칸이 찼는지는 yes: 못 꺼냈는데 성공이라고 말하지 않게)."""
     if config.QWEN_MODE == "mock":
         return lean_yes, 0
     from src import planner

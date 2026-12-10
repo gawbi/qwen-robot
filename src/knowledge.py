@@ -9,11 +9,14 @@ HOUSE = "house_demo"
 
 
 def load_cards() -> dict[str, dict[str, str]]:
-    """{obj_id: {"ID", "이름", "기본 자리", "잡기 방식", ...}}. 카드의 '- 키: 값' 줄을 읽는다."""
+    """{obj_id: {"ID", "이름", "기본 자리", "잡기 방식", ..., "생김새"}}. 카드의 '- 키: 값' 줄과 '## 생김새' 절을 읽는다."""
     cards = {}
     for p in sorted((DOCS / "objects").glob("obj_*.md")):
-        fields = re.findall(r"^- ([^:\n]+): (.+)$", p.read_text(encoding="utf-8"), re.M)
+        text = p.read_text(encoding="utf-8")
+        fields = re.findall(r"^- ([^:\n]+): (.+)$", text, re.M)
         cards[p.stem] = {k: v.strip("` ") for k, v in fields}
+        if look := re.search(r"^## 생김새\n+(.+?)(?:\n## |\Z)", text, re.M | re.S):
+            cards[p.stem]["생김새"] = look[1].strip()
     return cards
 
 

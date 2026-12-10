@@ -22,7 +22,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 
 from scripts.record_poses import save
-from src import config, robot, vision
+from src import config, logger, robot, vision, voice
 from src.config import ROOT
 from src.knowledge import load_cards
 from src.server import handle
@@ -129,14 +129,14 @@ class Controller:
             self.state = f"{name}(으)로 가는 중..."
             self.state = f"{name}에 왔음 (자세 유지)" if robot.move_to(target) else "멈춤 (자세 유지)"
 
-    def command(self, text: str):
+    def command(self, text: str, on_plan=None):
         """말 한마디로 전체 흐름(검색 → Qwen 계획 → 검증 → 실행)을 돈다. CLI와 같은 server.handle을 부른다.
         따로 도는 스레드에서 부른다. Qwen을 기다리는 동안에도 로봇 스레드가 자세 유지 명령을 계속 보낸다."""
         self.following = False
         self.state = f"명령 처리 중: {text}"
         t = time.perf_counter()
         try:
-            r = handle(text)
+            r = handle(text, on_plan=on_plan)
             plan = r.get("plan") or {}
             self.result = {"text": text, "message": r["message"], "seconds": round(time.perf_counter() - t, 1),
                            "steps": plan.get("steps", []), "violations": r.get("violations", []),
@@ -160,7 +160,7 @@ class Camera:
     """손목 카메라를 따로 읽어 최신 장면을 JPEG로 들고 있는다."""
 
     def __init__(self):
-        self.jpeg, self.frame, self.error, self.running = None, None, None, True
+        self.jpeg, self.clean, self.frame, self.error, self.running = None, None, None, None, True
         self.thread = threading.Thread(target=self._loop, daemon=True)
         self.thread.start()
 
@@ -180,6 +180,7 @@ class Camera:
                 break
             self.frame = f  # 원래 크기 장면. 칸 판정과 기준 사진은 이것을 쓴다
             f = cv2.resize(f, (960, 540))
+            self.clean = cv2.imencode(".jpg", f, [cv2.IMWRITE_JPEG_QUALITY, 80])[1].tobytes()  # 근거 화면용(안내선 없음)
             cv2.line(f, (0, 360), (960, 360), (0, 220, 255), 2)  # 트레이를 이 선 위쪽(화면 위 2/3)에 두면 손가락에 안 가린다
             self.jpeg = cv2.imencode(".jpg", f, [cv2.IMWRITE_JPEG_QUALITY, 80])[1].tobytes()
         cap.release()
@@ -241,18 +242,16 @@ def make_app(ctl, cam, on_quit) -> FastAPI:
     def calib():
         """칸 판정 기준 패널: 저장된 기준과, 지금 장면이 빈 트레이 사진과 칸마다 얼마나 다른지."""
         ref, f, full = vision.load_settings(), vision.EMPTY_DIR / "empty.jpg", vision.EMPTY_DIR / "full.jpg"
-        diffs = same = None
-        if ref.get("rois") and cam.frame is not None:
-            if f.exists():
-                diffs = vision.slot_diffs(cam.frame, cv2.imread(str(f)), ref["rois"])
-            if full.exists():  # 원래 약통 사진과 다른 정도
-                same = vision.slot_diffs(cam.frame, cv2.imread(str(full)), ref["rois"])
-        home = robot.load_poses()["poses"].get("home", {})
-        at_home = bool(home) and all(abs(ctl.last.get(k, 1e9) - v) < 1 for k, v in home.items())
+        diffs = None
+        if ref.get("rois") and cam.frame is not None and f.exists():
+            diffs = vision.slot_diffs(cam.frame, cv2.imread(str(f)), ref["rois"])
         return {"has_empty": f.exists(), "rois": ref.get("rois"), "empty_below": ref.get("empty_below"),
-                "full_above": ref.get("full_above"), "diffs": diffs, "at_home": at_home,
-                "has_full": full.exists(), "same_diffs": same, "same_below": ref.get("same_below"), "other_above": ref.get("other_above"),
-                "frame": [vision.FRAME_W, vision.FRAME_H]}
+                "full_above": ref.get("full_above"), "diffs": diffs, "at_home": at_home(),
+                "has_full": full.exists(), "identity": ref.get("identity", "off"), "frame": [vision.FRAME_W, vision.FRAME_H]}
+
+    def at_home() -> bool:  # 칸 판정 값은 관찰 자세에서 찍은 사진 기준이라 그 자세에서만 맞다
+        home = robot.load_poses()["poses"].get("home", {})
+        return bool(home) and all(abs(ctl.last.get(k, 1e9) - v) < 1 for k, v in home.items())
 
     @app.post("/calib/rois")
     async def calib_rois(request: Request):
@@ -276,11 +275,36 @@ def make_app(ctl, cam, on_quit) -> FastAPI:
         return {"ok": True}
 
     @app.post("/calib/identity")
-    def calib_identity(same_below: float, other_above: float):
-        if not 0 <= same_below < other_above <= 255:
+    def calib_identity(mode: str):
+        """원래 약통 확인 켜기(vl)/끄기(off). 시험해 보고 믿을 만할 때 켠다."""
+        if mode not in vision.IDENTITY_MODES:
             return JSONResponse({"ok": False}, status_code=400)
-        vision.update_settings(same_below=same_below, other_above=other_above)
-        print(f"같은 약통 기준 저장: same_below={same_below} other_above={other_above}", flush=True)
+        vision.update_settings(identity=mode)
+        print(f"원래 약통 확인: {mode}", flush=True)
+        return {"ok": True}
+
+    @app.post("/calib/identity_test")
+    def calib_identity_test():
+        """지금 장면으로 세 칸을 Qwen-VL에 물어본다(켜기 전 시험). 로봇은 움직이지 않는다."""
+        ref, full = vision.load_settings(), vision.EMPTY_DIR / "full.jpg"
+        if not (ref.get("rois") and full.exists() and cam.frame is not None):
+            return JSONResponse({"ok": False, "error": "칸 영역과 원래 약통 사진(6단계)이 있어야 합니다"}, status_code=409)
+        if not at_home():
+            return JSONResponse({"ok": False, "error": "관찰 자세에서만 맞습니다. [관찰 자세로 가기]를 먼저 누르세요"}, status_code=409)
+        t = time.perf_counter()
+        try:
+            same, tokens, answer, shot = vision.check_identity(cam.frame.copy(), cv2.imread(str(full)), ref["rois"], list(vision.SLOTS))
+        except Exception as e:  # Qwen 오류도 화면에 보인다
+            return JSONResponse({"ok": False, "error": f"Qwen-VL 오류: {e}"}, status_code=502)
+        print(f"원래 약통 시험 {shot}: {same} ({answer})", flush=True)
+        return {"ok": True, "same": same, "seconds": round(time.perf_counter() - t, 1), "tokens": tokens, "answer": answer, "shot": shot}
+
+    @app.post("/calib/identity_mark")
+    def calib_identity_mark(shot: str, correct: bool):
+        """시험 결과가 실제와 맞았는지 사람이 누른 것을 logs/identity/의 그 기록에 붙인다."""
+        if not vision.mark_shot(shot, correct):
+            return JSONResponse({"ok": False}, status_code=404)
+        print(f"원래 약통 시험 {shot}: {'맞음' if correct else '틀림'}", flush=True)
         return {"ok": True}
 
     @app.post("/stop")
@@ -293,6 +317,42 @@ def make_app(ctl, cam, on_quit) -> FastAPI:
         on_quit()
         return {"ok": True}
 
+    @app.get("/voice")
+    def voice_page():  # 음성 대화 화면. 같은 토큰을 쓴다
+        return HTMLResponse((ROOT / "scripts" / "voice.html").read_text(encoding="utf-8").replace("__TOKEN__", token))
+
+    live = {"run_id": None, "steps": {}}  # 지금(또는 마지막) 명령의 단계 기록. 같은 단계가 두 번이면(재계획, 재시도) 뒤의 것
+
+    def on_step(rec):
+        if rec["run_id"] != live["run_id"]:
+            live.update(run_id=rec["run_id"], steps={})
+        live["steps"][rec["step"]] = rec
+    logger.listeners.append(on_step)
+
+    @app.get("/voice/state")
+    def voice_state():
+        """음성·근거 화면이 0.7초마다 읽는다: 대화, 단계 기록, 칸 영역, 이름표."""
+        ref = vision.load_settings()
+        return {"talk": list(voice.talk), "on": voice.agent.session is not None, "mode": config.AGORA_MODE,
+                "state": ctl.state, "busy": ctl.busy, "live": live, "at_home": at_home(), "rois": ref.get("rois"),
+                "frame": [vision.FRAME_W, vision.FRAME_H], "identity": ref.get("identity", "off"),
+                "rules": robot.load_rules(),  # 근거 표시: 사람마다 바구니와 시간대별 약(집안 규칙 문서의 표)
+                "objects": {oid: c["이름"] for oid, c in load_cards().items()},
+                "baskets": {p["basket"]: BASKET.get(p["basket"], p["basket"]) + " 바구니" for p in robot.load_rules().values()}}
+
+    @app.post("/voice/start")
+    async def voice_start():
+        try:
+            return await voice.agent.start()
+        except Exception as e:  # ngrok, Agora 실패는 화면에 이유를 보인다
+            print(f"[음성] 시작 실패: {e}", flush=True)
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=502)
+
+    @app.post("/voice/stop")
+    async def voice_stop():
+        await voice.agent.stop()
+        return {"ok": True}
+
     @app.get("/guide/{name}.png")
     def guide(name: str):
         """자세 안내 그림. S2, S3 칸은 S1 그림을, 바구니 자리는 바구니 그림을 같이 쓴다 (scripts/pose_guide/draw.py가 만든다)."""
@@ -300,11 +360,13 @@ def make_app(ctl, cam, on_quit) -> FastAPI:
         return FileResponse(f) if f.parent == ROOT / "scripts" / "pose_guide" and f.exists() else Response(status_code=404)
 
     @app.get("/frame.jpg")
-    def frame():
-        """최신 장면 한 장. 페이지가 다 받으면 다음 장을 부른다. 연속 스트림은 페이지를 다시 열면 끊긴 채 남아서 쓰지 않는다."""
-        if cam.jpeg is None:
+    def frame(clean: bool = False):
+        """최신 장면 한 장. 페이지가 다 받으면 다음 장을 부른다. 연속 스트림은 페이지를 다시 열면 끊긴 채 남아서 쓰지 않는다.
+        clean=1이면 안내선 없는 장면(근거 화면)."""
+        jpeg = cam.clean if clean else cam.jpeg
+        if jpeg is None:
             return Response(status_code=204)
-        return Response(cam.jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+        return Response(jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
     return app
 
@@ -329,6 +391,9 @@ def main():
     cam = Camera()
     vision.shared_frame = lambda: cam.frame  # 전체 흐름(칸 확인, 성공 확인)도 이 카메라 장면을 쓴다
     server.config.app = make_app(ctl, cam, quit_)
+    # Agora가 부르는 /chat/completions만 따로 띄운다. 이 포트만 ngrok으로 공개하고 로봇 버튼이 있는 8765는 공개하지 않는다
+    public = uvicorn.Server(uvicorn.Config(voice.make_public_app(ctl), host="127.0.0.1", port=voice.PUBLIC_PORT, log_level="warning"))
+    threading.Thread(target=public.run, daemon=True).start()
     if "--no-browser" not in sys.argv:  # 다시 켤 때는 열려 있던 페이지가 알아서 새로 고친다
         threading.Timer(1.5, webbrowser.open, [f"http://127.0.0.1:{PORT}"]).start()
     print(f"브라우저에서 http://127.0.0.1:{PORT} 를 엽니다. 끝낼 때는 화면의 [끝내기]나 여기서 Ctrl+C")

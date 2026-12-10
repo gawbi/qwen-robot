@@ -79,6 +79,7 @@
   <button id="follow" class="big">리더 따라가기</button>
   <button id="stop" class="big">정지 (스페이스바)</button>
   <button id="quit" class="big">끝내기</button>
+  <a href="/voice" class="big" style="background:var(--green);border-radius:10px;text-decoration:none">음성 대화 →</a>
 </header>
 <div id="tools">
   <span>그리퍼</span>
@@ -157,26 +158,23 @@
         <div class="ct"><span class="no">6</span> 원래 약통 사진 찍기 <span class="badge"></span></div>
         <p>약통 3개를 <b>제자리(S1 철분약, S2 비타민, S3 마그네슘)</b>에 두고 누르세요. 팔이 관찰 자세로 가서 찍습니다.</p>
         <button id="snapFull" class="cbtn">관찰 자세로 가서 원래 약통 찍기</button>
-        <p>아래 숫자는 <b>지금 칸이 원래 약통 사진과 얼마나 다른지</b>입니다. 같은 약통이면 작고, 다른 약통이면 커집니다.</p>
-        <div id="same"></div>
-        <p>찍은 직후(같은 약통 그대로) 누르세요. <button id="recSame" class="cbtn">지금 숫자를 "같은 약통 값"으로 기록</button></p>
+        <p class="note">이 사진은 Qwen-VL에게 "원래 약통은 이렇게 생겼다"고 보여 주는 견본입니다. 숫자로 비교하지 않으므로 약통이 조금 밀리거나 돌아가도 괜찮습니다.</p>
       </div>
 
       <div class="card" id="c7">
-        <div class="ct"><span class="no">7</span> 다른 약통 넣어 보기 <span class="badge"></span></div>
-        <p>한 칸의 약통을 <b>예비 약통(초록 뚜껑 또는 남색 뚜껑)으로 바꿔 놓고</b>, 그 칸 버튼을 누르세요. 칸마다 한 번씩 하면 가장 좋습니다(최소 한 칸).</p>
-        <button class="cbtn recOther" data-s="S1">S1에 예비 약통 넣고 기록</button>
-        <button class="cbtn recOther" data-s="S2">S2에 넣고 기록</button>
-        <button class="cbtn recOther" data-s="S3">S3에 넣고 기록</button>
-        <div id="recordedSame" class="note"></div>
+        <div class="ct"><span class="no">7</span> Qwen-VL로 시험해 보기 <span class="badge"></span></div>
+        <p>약통을 바꿔 놓고 <b>[지금 시험]</b>을 누르면, 세 칸을 원래 약통 사진과 함께 Qwen-VL에 보여 주고 같은 약통인지 묻습니다. 로봇은 움직이지 않습니다.</p>
+        <p class="note">해 볼 것: ① 원래 약통을 빼서 살짝 비뚤게 다시 놓기 ② 한 칸에 예비 약통(초록·남색) 넣기. 맞았는지 틀렸는지 눌러 두면 아래에 셉니다.</p>
+        <button id="idTest" class="cbtn">지금 시험</button>
+        <div id="idResult" style="margin-top:8px"></div>
+        <div id="idTally" class="note" style="margin-top:6px"></div>
       </div>
 
       <div class="card" id="c8">
-        <div class="ct"><span class="no">8</span> 같은 약통 기준 정하기 <span class="badge"></span></div>
-        <p>같은 약통 값은 모두 아래, 다른 약통 값은 모두 위에 오도록 넣으세요. 사이 값은 Qwen-VL에 두 사진을 보여 주고 "같은 약통인가?"를 묻습니다. 확실히 같다고 하지 않으면 모르는 약통으로 봅니다.</p>
-        <p><input id="slo" type="number" step="0.1" min="0" max="255"> 이하면 <b>원래 약통</b> &nbsp;·&nbsp;
-           <input id="shi" type="number" step="0.1" min="0" max="255"> 이상이면 <b>모르는 약통</b>
-           <button id="saveId" class="cbtn">기준 저장</button></p>
+        <div class="ct"><span class="no">8</span> 원래 약통 확인 켜기 <span class="badge"></span></div>
+        <p>켜면 명령마다 약통이 있는 칸을 Qwen-VL에 한 번 더 묻습니다(2~4초 더 걸림). 원래 약통이 아니면 옮기지 않고 "모르는 약통이 있다"고 말합니다.
+           끄면 약통이 있기만 하면 원래 약통으로 봅니다.</p>
+        <p>지금: <b id="idMode">...</b> &nbsp; <button id="idOn" class="cbtn">켜기</button> <button id="idOff" class="cbtn">끄기</button></p>
       </div>
     </div>
     <h2 style="margin-top:16px">지금 할 자세 <span id="guidename" class="id"></span></h2>
@@ -366,7 +364,7 @@ function renderCalib() {
   if (!calib) return;
   const fmt = (o) => Object.entries(o).map(([s, v]) => `${s} ${v.toFixed(1)}`).join(" · ");
   const done = [calib.has_empty, !!calib.rois, !!rec.empty, !!rec.full, calib.empty_below != null && calib.full_above != null,
-                calib.has_full, !!rec.other, calib.same_below != null && calib.other_above != null];
+                calib.has_full, (rec.ok || 0) + (rec.bad || 0) > 0, calib.identity === "vl"];
   const now = done.indexOf(false);
   done.forEach((d, i) => {
     const c = $(`#c${i + 1}`);
@@ -383,34 +381,36 @@ function renderCalib() {
       : `<br><b style="color:var(--red)">빈 칸과 찬 칸 값이 겹칩니다. 칸 사각형을 칸 바닥 안쪽으로 다시 그려 보세요.</b>`;
   }
   $("#recorded").innerHTML = t;
-  let u = "";
-  if (rec.same || rec.other) {
-    const maxS = rec.same ? Math.max(...Object.values(rec.same)) : null, minO = rec.other ? Math.min(...Object.values(rec.other)) : null;
-    u = `같은 약통 값: ${rec.same ? fmt(rec.same) + ` (가장 큰 값 <b>${maxS.toFixed(1)}</b>)` : "아직"}<br>다른 약통 값: ${rec.other ? fmt(rec.other) + ` (가장 작은 값 <b>${minO.toFixed(1)}</b>)` : "아직"}`;
-    if (maxS != null && minO != null) u += minO > maxS
-      ? `<br>→ 원래 약통 기준은 ${maxS.toFixed(1)}보다 크게, 모르는 약통 기준은 ${minO.toFixed(1)}보다 작게 넣으면 됩니다.`
-      : `<br><b style="color:var(--red)">같은 약통과 다른 약통 값이 겹칩니다. 겹치는 구간은 Qwen-VL이 판단하게 기준 사이를 넓게 두세요.</b>`;
-  }
-  $("#recordedSame").innerHTML = u;
+  const ok = rec.ok || 0, bad = rec.bad || 0;
+  $("#idTally").innerHTML = ok + bad ? `시험 ${ok + bad}번: 맞음 <b style="color:var(--green)">${ok}</b> · 틀림 <b style="color:var(--red)">${bad}</b>
+    <button id="idReset" class="cbtn">다시 세기</button>` : "";
+  if ($("#idReset")) $("#idReset").onclick = () => { rec.ok = rec.bad = 0; sessionStorage.setItem("calibRec", JSON.stringify(rec)); renderCalib(); };
+  $("#idMode").textContent = calib.identity === "vl" ? "켜짐 (Qwen-VL로 확인)" : "꺼짐 (약통이 있으면 원래 약통으로 봄)";
+  $("#idMode").style.color = calib.identity === "vl" ? "var(--green)" : "var(--muted)";
 }
 
 $("#snapFull").onclick = () => { post("/job/snap?name=full"); toast("관찰 자세로 가서 원래 약통을 찍습니다"); };
-$("#recSame").onclick = () => {
-  if (!calib || !calib.same_diffs) return toast("먼저 [관찰 자세로 가서 원래 약통 찍기]를 누르세요");
-  if (!calib.at_home) return toast("관찰 자세에서만 맞는 값입니다");
-  rec.same = calib.same_diffs; sessionStorage.setItem("calibRec", JSON.stringify(rec)); toast("같은 약통 값을 기록했습니다"); renderCalib();
+$("#idTest").onclick = async () => {
+  const b = $("#idTest");
+  b.disabled = true; $("#idResult").textContent = "Qwen-VL에 묻는 중...";
+  try {
+    const r = await fetch("/calib/identity_test", { method: "POST", headers: { "X-Token": TOKEN } });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { $("#idResult").innerHTML = `<b style="color:var(--red)">${d.error || "시험 실패"}</b>`; return; }
+    $("#idResult").innerHTML = Object.entries(d.same).map(([s, v]) =>
+      `<span style="margin-right:14px"><b style="color:${SLOT_COLOR[s]}">${s}</b> ${v ? "✓ 원래 약통" : "✗ 모르는 약통"}</span>`).join("") +
+      `<span class="note">${d.seconds}초</span><br>결과가 실제와 <button class="cbtn" id="idOk">맞음</button> <button class="cbtn" id="idBad">틀림</button>`;
+    const mark = async (k) => {  // 한 번만 누르게 하고, 사진과 답이 남은 기록(logs/identity/)에도 붙인다
+      $("#idOk").disabled = $("#idBad").disabled = true;
+      if (d.shot) await post(`/calib/identity_mark?shot=${d.shot}&correct=${k === "ok"}`);
+      rec[k] = (rec[k] || 0) + 1; sessionStorage.setItem("calibRec", JSON.stringify(rec)); $("#idResult").append(" (기록함)"); renderCalib();
+    };
+    $("#idOk").onclick = () => mark("ok");
+    $("#idBad").onclick = () => mark("bad");
+  } finally { b.disabled = false; }
 };
-document.querySelectorAll(".recOther").forEach((b) => (b.onclick = () => {
-  if (!calib || !calib.same_diffs) return toast("먼저 6단계를 끝내세요");
-  if (!calib.at_home) return toast("관찰 자세에서만 맞는 값입니다");
-  rec.other = { ...(rec.other || {}), [b.dataset.s]: calib.same_diffs[b.dataset.s] };
-  sessionStorage.setItem("calibRec", JSON.stringify(rec)); toast(`${b.dataset.s}의 다른 약통 값을 기록했습니다`); renderCalib();
-}));
-$("#saveId").onclick = () => {
-  const lo = parseFloat($("#slo").value), hi = parseFloat($("#shi").value);
-  if (!(lo >= 0 && hi > lo && hi <= 255)) return toast("원래 약통 기준은 모르는 약통 기준보다 작아야 합니다");
-  post(`/calib/identity?same_below=${lo}&other_above=${hi}`); toast(`기준 저장: ${lo} 이하 원래 약통, ${hi} 이상 모르는 약통`);
-};
+$("#idOn").onclick = () => { post("/calib/identity?mode=vl"); toast("원래 약통 확인을 켰습니다"); };
+$("#idOff").onclick = () => { post("/calib/identity?mode=off"); toast("원래 약통 확인을 껐습니다"); };
 
 $("#saveTh").onclick = () => {
   const lo = parseFloat($("#lo").value), hi = parseFloat($("#hi").value);
@@ -429,13 +429,6 @@ async function pollCalib() {
       const verdict = lo == null || hi == null ? "" : v <= lo ? " 빈 칸" : v >= hi ? " 찬 칸" : " 애매(VL)";
       return `<div><b style="color:${SLOT_COLOR[s]}">${s}</b> ${v.toFixed(1)}${verdict}</div>`;
     }).join("") : "<div>1, 2단계를 끝내면 숫자가 나옵니다</div>";
-    const sd = calib.same_diffs, slo = calib.same_below, shi = calib.other_above;
-    $("#same").innerHTML = sd ? Object.entries(sd).map(([s, v]) => {
-      const verdict = slo == null || shi == null ? "" : v <= slo ? " 원래 약통" : v >= shi ? " 모르는 약통" : " 애매(VL)";
-      return `<div><b style="color:${SLOT_COLOR[s]}">${s}</b> ${v.toFixed(1)}${verdict}</div>`;
-    }).join("") : "<div>원래 약통 사진을 찍으면 숫자가 나옵니다</div>";
-    if (document.activeElement !== $("#slo") && slo != null) $("#slo").value = slo;
-    if (document.activeElement !== $("#shi") && shi != null) $("#shi").value = shi;
     if (document.activeElement !== $("#lo") && lo != null) $("#lo").value = lo;
     if (document.activeElement !== $("#hi") && hi != null) $("#hi").value = hi;
     if (!drag) drawOverlay();

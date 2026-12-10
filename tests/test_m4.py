@@ -153,8 +153,7 @@ def write_reference(tmp_path, **thresholds):
     """빈 트레이, 원래 약통 사진과 사람이 정한 기준값."""
     cv2.imwrite(str(tmp_path / "empty.jpg"), tray())
     cv2.imwrite(str(tmp_path / "full.jpg"), tray(ALL))
-    (tmp_path / "rois.yaml").write_text(yaml.safe_dump({"rois": ROIS, "empty_below": 2.0, "full_above": 20.0,
-                                                        "same_below": 5.0, "other_above": 30.0, **thresholds}))
+    (tmp_path / "rois.yaml").write_text(yaml.safe_dump({"rois": ROIS, "empty_below": 2.0, "full_above": 20.0, **thresholds}))
 
 
 def test_slot_diff_sees_a_bottle_but_not_a_brightness_change():
@@ -356,11 +355,11 @@ def test_gui_command_runs_full_flow_and_keeps_result(monkeypatch):
     ctl = pose_gui.Controller.__new__(pose_gui.Controller)
     ctl.following, ctl.busy, ctl.result, ctl.state = True, True, None, ""
     plan = {"steps": [{**STEP, "reason": "아침약", "sources": ["rules/house_demo.md"]}], "message": "드릴게요"}
-    monkeypatch.setattr(pose_gui, "handle", lambda text: {"message": "드릴게요", "plan": plan, "violations": [], "executed": ["move", "home"], "sources": []})
+    monkeypatch.setattr(pose_gui, "handle", lambda text, on_plan=None: {"message": "드릴게요", "plan": plan, "violations": [], "executed": ["move", "home"], "sources": []})
     ctl.command("A인데 아침약 줘")
     assert ctl.result["message"] == "드릴게요" and ctl.result["steps"] == plan["steps"] and not ctl.busy and not ctl.following
 
-    def boom(text):
+    def boom(text, on_plan=None):
         raise RuntimeError("Qwen 403")
     monkeypatch.setattr(pose_gui, "handle", boom)
     ctl.busy = True
@@ -411,11 +410,11 @@ def test_calibration_panel_saves_rois_and_thresholds_and_keeps_them(monkeypatch,
     assert client.post("/calib/rois", json=ROIS).status_code == 200
     assert client.post("/calib/thresholds?empty_below=20&full_above=5").status_code == 400
     assert client.post("/calib/thresholds?empty_below=2&full_above=20").status_code == 200
-    assert client.post("/calib/identity?same_below=30&other_above=5").status_code == 400
-    assert client.post("/calib/identity?same_below=5&other_above=30").status_code == 200
+    assert client.post("/calib/identity?mode=maybe").status_code == 400
+    assert client.post("/calib/identity?mode=vl").status_code == 200
     assert client.post("/calib/rois", json=ROIS).status_code == 200  # 다시 그려도
     c = client.get("/calib").json()
-    assert (c["empty_below"], c["full_above"], c["same_below"], c["other_above"]) == (2.0, 20.0, 5.0, 30.0)  # 기준값은 남는다
+    assert (c["empty_below"], c["full_above"], c["identity"]) == (2.0, 20.0, "vl")  # 기준값은 남는다
     assert c["diffs"]["S2"] > 20 > c["diffs"]["S1"]  # 약통을 놓은 칸만 크게 다르다
 
 
@@ -434,28 +433,70 @@ def test_snap_saves_empty_tray_at_observation_pose_and_flow_uses_gui_camera(monk
     assert vision.capture().shape == tray().shape  # 전체 흐름도 화면이 연 카메라 장면을 쓴다(장치를 다시 열지 않는다)
 
 
-def test_read_slots_marks_a_different_bottle_as_unknown(monkeypatch, tmp_path):
-    """칸이 차 있어도 원래 약통과 다르면 원래 약으로 믿지 않는다. 약을 잘못 주는 것보다 안 주는 게 낫다."""
+def test_identity_off_trusts_any_bottle(monkeypatch, tmp_path):
+    """끄면(처음 설계) 약통이 있기만 하면 원래 약통으로 본다. Qwen-VL을 부르지 않는다."""
     write_reference(tmp_path)
     monkeypatch.setattr(config, "CAMERA_MODE", "real")
-    monkeypatch.setattr(vision, "capture", lambda: tray(ALL, seed=1, dark=("S1",)))  # S1에 뚜껑 색이 다른 약통
-    monkeypatch.setattr(vision, "_ask_vl", lambda *a, **k: pytest.fail("확실한 칸은 묻지 않는다"))
-    slots, detail = vision.read_slots()
-    assert slots == {"S1": vision.UNKNOWN, "S2": "obj_vitamin_haedam", "S3": "obj_magnesium_malgeum"}
-    assert detail["same_diffs"]["S1"] >= 30 > 5 >= max(detail["same_diffs"]["S2"], detail["same_diffs"]["S3"])
-
-
-def test_unsure_identity_asks_vl_and_unknown_unless_it_says_yes(monkeypatch, tmp_path):
-    write_reference(tmp_path, other_above=255.0)  # S1 값이 애매 구간에 들어오게
-    monkeypatch.setattr(config, "CAMERA_MODE", "real")
     monkeypatch.setattr(vision, "capture", lambda: tray(ALL, seed=1, dark=("S1",)))
-    asked, real_ask = [], vision._ask_vl
-    monkeypatch.setattr(vision, "_ask_vl", lambda ref, now, q, lean_yes: (asked.append((q, lean_yes)) or False, 5))
+    monkeypatch.setattr(vision, "check_identity", lambda *a: pytest.fail("꺼져 있으면 묻지 않는다"))
     slots, detail = vision.read_slots()
-    assert slots["S1"] == vision.UNKNOWN and detail["asked_same"] == ["S1"]
-    assert asked == [(vision.SAME_QUESTION, False)]  # 답이 분명하지 않으면 모르는 약통으로 본다
+    assert slots == {"S1": "obj_iron_solbit", "S2": "obj_vitamin_haedam", "S3": "obj_magnesium_malgeum"} and detail["identity"] == "off"
+
+
+def test_identity_vl_asks_once_for_filled_slots_only(monkeypatch, tmp_path):
+    """켜면 약통이 있는 칸만 한 번에 묻고, 'same'이라고 하지 않은 칸은 모르는 물체로 본다."""
+    write_reference(tmp_path, identity="vl")
+    monkeypatch.setattr(config, "CAMERA_MODE", "real")
+    monkeypatch.setattr(vision, "capture", lambda: tray({"S1": 50, "S2": 50}, seed=1))
+    calls = []
+    monkeypatch.setattr(vision, "check_identity", lambda frame, known, rois, slots, source: (
+        calls.append((slots, source)) or ({"S1": False, "S2": True}, 9, '{"S1": "different", "S2": "same"}', "x")))
+    slots, detail = vision.read_slots()
+    assert calls == [(["S1", "S2"], "run")]
+    assert slots == {"S1": vision.UNKNOWN, "S2": "obj_vitamin_haedam", "S3": None} and detail["tokens"] == 9
+
+
+def test_check_identity_reads_json_and_leans_unknown(monkeypatch, tmp_path):
+    """답의 JSON에서 칸마다 'same'만 원래 약통으로 본다. JSON이 아니거나 빠진 칸은 모르는 약통이다."""
+    answers = iter(['답: {"S1": "same", "S2": "different"}', "잘 모르겠습니다"])
+
+    class Resp:
+        def __init__(self, text):
+            self.choices = [type("C", (), {"message": type("M", (), {"content": text})})]
+            self.usage = type("U", (), {"total_tokens": 11})
+
+    sent = []
+
+    class Client:
+        class chat:
+            class completions:
+                @staticmethod
+                def create(**kw):
+                    sent.append(kw["messages"][0]["content"])
+                    return Resp(next(answers))
+
+    from src import planner
+    monkeypatch.setattr(config, "QWEN_MODE", "real")
+    monkeypatch.setattr(planner, "_client", lambda: Client)
+    img = tray(ALL)
+    same, tokens, _, shot = vision.check_identity(img, img, ROIS, ["S1", "S2", "S3"])
+    assert same == {"S1": True, "S2": False, "S3": False} and tokens == 11
+    rec = json.loads((tmp_path / "identity" / f"{shot}.json").read_text())  # 보낸 사진과 답을 남긴다
+    assert (tmp_path / "identity" / f"{shot}.jpg").exists() and rec["source"] == "test" and rec["correct"] is None
+    assert vision.mark_shot(shot, False) and json.loads((tmp_path / "identity" / f"{shot}.json").read_text())["correct"] is False
+    assert not vision.mark_shot("../../etc/passwd", True) and not vision.mark_shot("20261209-000000-000", True)
+    assert [c["type"] for c in sent[0]] == ["image_url", "image_url", "text"]  # 견본 트레이와 지금 트레이, 한 번에
+    assert "철분약 솔빛" in sent[0][2]["text"] and "분홍" in sent[0][2]["text"]  # 물체 카드의 생김새를 같이 준다
+    assert vision.check_identity(img, img, ROIS, ["S1"])[0] == {"S1": False}
     monkeypatch.setattr(config, "QWEN_MODE", "mock")
-    assert real_ask(tray(), tray(), vision.SAME_QUESTION, lean_yes=False) == (False, 0)
+    assert vision.check_identity(img, img, ROIS, ["S1"])[0] == {"S1": True}
+
+
+def test_tray_view_keeps_all_slots_and_stays_in_frame():
+    img = tray(ALL)
+    v = vision.tray_view(img, ROIS)
+    assert 0 < v.shape[0] <= img.shape[0] and 0 < v.shape[1] <= img.shape[1]
+    assert (img == tray(ALL)).all()  # 이름표는 사본에만 그린다
 
 
 def test_unknown_bottle_is_never_moved(monkeypatch):

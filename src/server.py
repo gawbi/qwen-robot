@@ -11,17 +11,18 @@ STOPPED = "멈췄어요."
 FAILED = "꺼내지 못한 약이 있어요: {names}. 약통이 칸에 바로 놓여 있는지 봐 주세요."
 
 
-def handle(text: str, slots: dict | None = None) -> dict:
-    """{"message": 들려줄 말, "plan", "violations", "executed", "sources"}. slots를 주면 카메라 대신 쓴다(평가용)."""
+def handle(text: str, slots: dict | None = None, on_plan=None) -> dict:
+    """{"message": 들려줄 말, "plan", "violations", "executed", "sources"}. slots를 주면 카메라 대신 쓴다(평가용).
+    on_plan(말)은 검증을 통과한 계획의 안내 말로, 로봇이 움직이기 직전에 부른다(음성은 이것을 먼저 들려준다)."""
     log = RunLog(text)
     try:
-        return _handle(text, slots, log)
+        return _handle(text, slots, log, on_plan)
     except Exception as e:
         log.step("error", error=repr(e))
         raise
 
 
-def _handle(text: str, slots: dict | None, log: RunLog) -> dict:
+def _handle(text: str, slots: dict | None, log: RunLog, on_plan=None) -> dict:
     cmd = planner.parse_command(text)
     log.step("parse", **cmd)
     if cmd["intent"] == "stop":  # 정지는 검색과 계획을 건너뛴다
@@ -55,6 +56,8 @@ def _handle(text: str, slots: dict | None, log: RunLog) -> dict:
         log.step("refuse", message=REFUSE)
         return {"message": REFUSE, "plan": plan, "violations": violations, "sources": sorted(sources)}
 
+    if on_plan:
+        on_plan(plan["message"])
     done, problem = _execute(plan["steps"], log)
     return {"message": problem or plan["message"], "plan": plan, "violations": [], "executed": done, "sources": sorted(sources)}
 

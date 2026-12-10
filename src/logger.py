@@ -7,6 +7,7 @@ from datetime import datetime
 from src.config import ROOT
 
 LOG_DIR = ROOT / "logs"
+listeners = []  # 단계 기록을 받아 보는 함수들(근거 표시 화면). 화면 오류가 기록을 막지 않는다
 
 
 class RunLog:
@@ -22,6 +23,11 @@ class RunLog:
         LOG_DIR.mkdir(exist_ok=True)
         with (LOG_DIR / f"{datetime.now():%Y-%m-%d}.jsonl").open("a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        for listen in listeners:
+            try:
+                listen(rec)
+            except Exception as e:
+                print(f"단계 표시 오류: {e!r}", flush=True)
 
 
 def used_tokens() -> int:

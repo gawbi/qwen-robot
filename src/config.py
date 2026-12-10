@@ -38,3 +38,10 @@ LEADER_PORT = os.getenv("LEADER_PORT", "")
 LEADER_ID = os.getenv("LEADER_ID", "leader")
 # 자세 사이를 이동할 때 팔 관절 최고 속도(°/s)
 ROBOT_MAX_SPEED_DEG_S = float(os.getenv("ROBOT_MAX_SPEED_DEG_S", "18"))
+
+# Agora 음성 (M6). Agora 클라우드가 LLM_SERVER_API_KEY를 들고 우리 /chat/completions를 부른다
+AGORA_APP_ID = os.getenv("AGORA_APP_ID", "")
+AGORA_APP_CERTIFICATE = os.getenv("AGORA_APP_CERTIFICATE", "")
+LLM_SERVER_API_KEY = os.getenv("LLM_SERVER_API_KEY", "")
+# 비워 두면 음성을 켤 때 ngrok을 띄우고 그 주소를 쓴다
+PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "")

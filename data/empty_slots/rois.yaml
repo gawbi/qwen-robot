@@ -16,5 +16,4 @@ rois:
   - 38
 empty_below: 10.0
 full_above: 15.0
-same_below: 3.0
-other_above: 12.0
+identity: vl
