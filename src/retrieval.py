@@ -43,7 +43,7 @@ def _strip_index_path(content: str, path: str | None) -> str:
 
 def search_for(person_name: str, time: str) -> tuple[list[str], list[dict]]:
     """규칙 문서를 찾고, 거기 나온 물체 ID로 물체 카드를 한 번 더 찾는다. (검색어 목록, 결과)를 돌려준다.
-    한 번만 찾으면 그 시간대에 필요한 카드가 상위에 안 들 때가 있었다 (2026-12-07, "A 저녁"에서 해담 카드 누락)."""
+    한 번만 찾으면 그 시간대에 필요한 카드가 상위에 안 들 때가 있었다 ("A 저녁"에서 해담 카드 누락)."""
     queries = [f"{person_name} {time} 받는 약"]
     hits = search(queries[0])
     named = re.findall(r"obj_[a-z0-9_]+", " ".join(h["content"] for h in hits if h["source"].startswith("rules/")))

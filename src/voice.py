@@ -269,7 +269,7 @@ class Agent:
         )
         llm = OpenAI(api_key=config.LLM_SERVER_API_KEY, base_url=f"{url}/chat/completions", model=MODEL,
                      greeting_message=GREETING, failure_message=FAILURE)
-        agent = (agent.with_stt(AresSTT(keywords=["아침", "점심", "저녁", "약", "멈춰", "에이", "비"]))
+        agent = (agent.with_stt(AresSTT(keywords=["아침", "점심", "저녁", "약", "멈춰", "에이", "비", "할머니", "할아버지"]))
                  .with_llm(llm).with_tts(MiniMaxTTS(model="speech-2.8-turbo", voice_id="Korean_SweetGirl")))
         session = agent.create_async_session(channel=channel, agent_uid=str(agent_uid), remote_uids=[str(uid)],
                                              idle_timeout=30, expires_in=3600)

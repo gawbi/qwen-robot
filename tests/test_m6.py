@@ -228,3 +228,20 @@ def test_evidence_screen_follows_the_steps_of_the_current_command(monkeypatch, t
     logger.RunLog("B인데 저녁약 줘")
     assert set(client.get("/voice/state").json()["live"]["steps"]) == {"input"}
     assert client.get("/frame.jpg?clean=1").status_code == 204  # 카메라 장면이 아직 없다
+
+
+def test_call_line_shows_qwen_and_autorag_calls(monkeypatch):
+    """영상에서 실제 호출이 보이도록 터미널에 찍는 줄. 모의 검색은 AutoRAG 호출이라고 적지 않는다."""
+    from scripts.pose_gui import call_line
+    from src import config
+    monkeypatch.setattr(config, "AUTORAG_MODE", "mock")
+    assert call_line({"step": "retrieval", "t_ms": 1, "queries": ["q"], "hits": [["a.md", 0]]}, {}).startswith("[검색 모의] 'q' → a.md")
+    monkeypatch.setattr(config, "AUTORAG_MODE", "lite")
+    steps = {"parse": {"t_ms": 0}, "slots": {"t_ms": 3000}}
+    r = {"step": "retrieval", "t_ms": 4500, "queries": ["A 아침 받는 약"], "hits": [["rules/house_demo.md", 1.0], ["rules/house_demo.md", 0.9], ["objects/obj_iron_solbit.md", 0.5]]}
+    assert call_line(r, steps) == "[AutoRAG] autorag lite retrieve 'A 아침 받는 약' → rules/house_demo.md, objects/obj_iron_solbit.md (1.5초)"
+    p = {"step": "plan", "t_ms": 7000, "model": "qwen3.7-plus", "ms": 2300, "tokens": 2257, "violations": [],
+         "plan": {"steps": [{"object": "obj_iron_solbit", "from": "S1", "to": "basket_yellow"}]}}
+    assert call_line(p, steps) == "[Qwen] qwen3.7-plus 계획 → obj_iron_solbit S1→basket_yellow | 검증 통과 (2.3초, 2257토큰)"
+    assert call_line({"step": "plan", "t_ms": 1, "model": "mock"} | {"plan": "JSON 아님", "violations": ["x"]}, steps).endswith("검증 위반 1건 (0.0초, 0토큰)")
+    assert call_line({"step": "parse", "t_ms": 0}, {}) is None

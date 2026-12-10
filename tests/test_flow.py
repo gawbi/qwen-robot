@@ -107,3 +107,12 @@ def test_search_for_fetches_cards_named_in_rules(monkeypatch):
     queries, docs = retrieval.search_for("A", "아침")
     assert queries == ["A 아침 받는 약", "obj_iron_solbit"]
     assert [d["source"] for d in docs] == ["rules/house_demo.md", "actions.md", "objects/obj_iron_solbit.md"]
+
+
+def test_parse_command_knows_what_people_are_called():
+    """집안 규칙 표의 '부르는 말'(할머니, 할아버지)로도 사람을 알아본다. 둘 다 나오면 되묻게 None이다."""
+    from src import planner
+    assert planner.parse_command("나 할머니야, 아침약 줘")["person"] == "person_a"
+    assert planner.parse_command("할아버지 저녁 약 좀 줘")["person"] == "person_b"
+    assert planner.parse_command("A인데 아침약 줘")["person"] == "person_a"
+    assert planner.parse_command("할머니랑 할아버지 아침약 줘")["person"] is None

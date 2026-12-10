@@ -28,7 +28,7 @@ IDENTITY_QUESTION = (
     "카메라가 비스듬히 내려다봐서 약통의 뚜껑은 그 칸 이름보다 조금 위쪽에 보이고, 뒤 칸 약통의 아랫부분을 가린다.\n"
     "칸마다 원래 약통:\n{cards}\n"
     "물어보는 칸: {slots}. 칸마다 지금 놓인 약통이 그 칸의 원래 약통과 같은지 뚜껑 색, 병 색, 라벨 색으로 판단하라. "
-    # 관찰 자세에서 S3 뚜껑이 화면 위로 잘려서, 이 문장이 없으면 원래 약통도 계속 different가 나왔다(2026-12-09 21:46)
+    # 관찰 자세에서 S3 뚜껑이 화면 위로 잘려서, 이 문장이 없으면 원래 약통도 계속 different가 나왔다
     "그림 위 끝에서 잘려 뚜껑이 보이지 않는 약통은 보이는 부분(병 색, 라벨 색)만으로 판단하고, 뚜껑이 안 보인다는 이유로 different라고 하지 않는다. "
     "사람이 다시 놓아서 조금 밀리거나 돌아간 것은 같은 약통이다. 다른 칸의 원래 약통이 옮겨져 와 있거나 처음 보는 약통이면 different다.\n"
     '{{"S1": "same" 또는 "different", ...}} 형식의 JSON 하나로만 답하라. 물어본 칸만 넣는다.')
@@ -105,6 +105,33 @@ def slot_diffs(frame: np.ndarray, empty: np.ndarray, rois: dict) -> dict[str, fl
     return {s: round(float(np.abs(prep(frame, r) - prep(empty, r)).mean()), 2) for s, r in rois.items()}
 
 
+SHIFT_MAX = 40  # align이 찾는 밀림의 최대 크기(픽셀)
+
+
+def align(frame: np.ndarray, empty: np.ndarray, rois: dict) -> tuple[np.ndarray, list[int]]:
+    """지금 화면을 빈 트레이 사진에 맞춰 밀어 준다. (맞춘 화면, [가로, 세로로 밀려 있던 픽셀])
+    관찰 자세는 어디서 왔느냐에 따라 조금씩 다르게 멈춘다. 대회 현장에서 집기 자세에 다녀온 뒤 화면이
+    세로로 19픽셀 밀려, 비어 있는 S3이 뒤 칸을 가린 S2 뚜껑 때문에 1.6이 아니라 11로 읽혔다.
+    트레이 앞면(S1 칸 바로 아래의 구멍 무늬. 약통에 가리지 않는다)을 빈 트레이 사진에서 떼어 지금 화면에서 찾는다.
+    무늬가 없거나 못 찾으면(일치도 0.5 미만) 그대로 둔다."""
+    x, y, w, h = rois["S1"]
+    x0, y0, x1, y1 = max(x - 25, 0), y + h + 10, min(x + w + 25, FRAME_W), min(y + h + 70, FRAME_H)
+    gray = lambda img: cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    if y1 - y0 < 20 or frame.shape != empty.shape:
+        return frame, [0, 0]
+    patch = gray(empty)[y0:y1, x0:x1]
+    if patch.std() < 2:  # 무늬가 없으면 어디에나 맞는다
+        return frame, [0, 0]
+    ax, ay = max(x0 - SHIFT_MAX, 0), max(y0 - SHIFT_MAX, 0)
+    area = gray(frame)[ay:min(y1 + SHIFT_MAX, FRAME_H), ax:min(x1 + SHIFT_MAX, FRAME_W)]
+    _, score, _, (mx, my) = cv2.minMaxLoc(cv2.matchTemplate(area, patch, cv2.TM_CCOEFF_NORMED))
+    dx, dy = ax + mx - x0, ay + my - y0
+    if not np.isfinite(score) or score < 0.5 or (dx, dy) == (0, 0):
+        return frame, [0, 0]
+    moved = cv2.warpAffine(frame, np.float32([[1, 0, -dx], [0, 1, -dy]]), (frame.shape[1], frame.shape[0]), borderMode=cv2.BORDER_REPLICATE)
+    return moved, [int(dx), int(dy)]
+
+
 def load_full_reference() -> np.ndarray:
     """원래 약통 3개가 제자리에 놓인 기준 사진. 칸의 약통이 원래 약통인지 볼 때 쓴다."""
     f = EMPTY_DIR / "full.jpg"
@@ -132,7 +159,7 @@ def read_slots() -> tuple[dict[str, str | None], dict]:
     lo, hi = ref.get("empty_below"), ref.get("full_above")
     if lo is None or hi is None:
         raise RuntimeError("칸 판정 기준값이 없다. 자세 화면의 [칸 판정 기준]에서 빈 칸과 찬 칸의 차이 값을 보고 기준 두 개를 정한다")
-    frame = capture()
+    frame, shift = align(capture(), empty, ref["rois"])
     crop = lambda img, s: img[ref["rois"][s][1]:ref["rois"][s][1] + ref["rois"][s][3], ref["rois"][s][0]:ref["rois"][s][0] + ref["rois"][s][2]]
     diffs = slot_diffs(frame, empty, ref["rois"])
     out, asked, tokens = {}, [], 0
@@ -145,7 +172,7 @@ def read_slots() -> tuple[dict[str, str | None], dict]:
         else:
             full = d >= hi
         out[s] = home.get(s) if full else None
-    detail = {"diffs": diffs, "asked_vl": asked, "identity": ref.get("identity", "off")}
+    detail = {"diffs": diffs, "shift": shift, "asked_vl": asked, "identity": ref.get("identity", "off")}
     filled = [s for s in SLOTS if out[s]]
     if detail["identity"] == "vl" and filled:
         same, used, answer, shot = check_identity(frame, load_full_reference(), ref["rois"], filled, source="run")
@@ -157,7 +184,7 @@ def read_slots() -> tuple[dict[str, str | None], dict]:
 
 def tray_view(img: np.ndarray, rois: dict) -> np.ndarray:
     """원래 약통인지 볼 때 보내는 그림: 세 칸과 그 위로 솟은 약통까지 트레이 전체를 자르고 칸 오른쪽에 이름표를 붙인다.
-    칸마다 따로 자르면 비스듬한 카메라 때문에 뚜껑은 잘리고 앞 칸 뚜껑이 끼어들어서(2026-12-09 시험 12번) 전체를 보낸다."""
+    칸마다 따로 자르면 비스듬한 카메라 때문에 뚜껑은 잘리고 앞 칸 뚜껑이 끼어들어서(시험 12번) 전체를 보낸다."""
     out = img.copy()
     for s, (x, y, w, h) in rois.items():
         cv2.rectangle(out, (x + w + 6, y + h // 2 - 16), (x + w + 52, y + h // 2 + 14), (255, 255, 255), -1)

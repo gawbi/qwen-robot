@@ -4,7 +4,7 @@ from src import config, planner, retrieval, robot, validator, vision
 from src.knowledge import load_cards, load_rules
 from src.logger import RunLog
 
-ASK_PERSON = "누구 약인지 이름을 같이 말씀해 주세요. 예: A인데 아침약 줘"
+ASK_PERSON = "누구 약인지 같이 말씀해 주세요. 예: 할머니 아침약 줘"
 ASK_TIME = "아침, 점심, 저녁 중 언제 약인지 말씀해 주세요."
 REFUSE = "계획이 집안 규칙과 맞지 않아서 이번에는 드리지 않을게요. 다시 말씀해 주세요."
 STOPPED = "멈췄어요."

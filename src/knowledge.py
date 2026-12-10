@@ -29,9 +29,11 @@ def _table(text: str, heading: str) -> list[dict[str, str]]:
 
 
 def load_rules(house: str = HOUSE) -> dict[str, dict]:
-    """{person_id: {"id", "name": "A", "basket": "basket_yellow", "아침": [obj...], "점심": [...], "저녁": [...]}}"""
+    """{person_id: {"id", "name": "A", "calls": ["A", "할머니"], "basket": "basket_yellow", "아침": [obj...], "점심": [...], "저녁": [...]}}
+    calls는 말에서 그 사람을 알아보는 낱말이다. 이름과, 표의 '부르는 말' 칸(쉼표로 여러 개)에서 읽는다."""
     text = (DOCS / "rules" / f"{house}.md").read_text(encoding="utf-8")
     people = {r["사람"]: {"id": r["ID"].strip("`"), "name": r["사람"],
+                         "calls": [r["사람"]] + [c.strip() for c in r.get("부르는 말", "").split(",") if c.strip()],
                          "basket": re.search(r"basket_[a-z0-9_]+", r["바구니"])[0]}
               for r in _table(text, "사람과 바구니")}
     for r in _table(text, "시간대별로 받는 약"):

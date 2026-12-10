@@ -11,17 +11,17 @@ Intel RealSense D435 / D435i를 reBot Arm B601-DM의 그리퍼 위에 다는 3D 
 |---|---|
 | `D435_Gemini2_Mount.stl` | 출력용. 공식 STEP에서 다시 뽑았다. 단위 mm, 크기 95.8 × 97.4 × 64.9mm, 부피 64.6cm³ |
 | `D435_Gemini2_Mount.step` | 공식 원본 CAD. 고치지 않았다. |
-| `D435_Gemini2_Mount_V1.stl` | 구판(2026-09-18 이전 설계) 출력용. 95.8 × 53.5 × 28.5mm, 부피 36.1cm³ |
+| `D435_Gemini2_Mount_V1.stl` | 구판(브래킷 변경 이전 설계) 출력용. 95.8 × 53.5 × 28.5mm, 부피 36.1cm³ |
 | `D435_Gemini2_Mount_V1.step` | 구판 공식 원본 CAD. 고치지 않았다. |
 
-**어느 판이 맞는지 모르면 둘 다 출력해서 팔에 대 본다.** 그리퍼의 지지 브래킷(`01_Rail_Bracket.step`)이 2026-09-19에 바뀌었고, 마운트는 그 하루 전에 바뀌었다. 팔이 그 전에 만들어졌으면 구판, 그 뒤면 현재판이 맞을 가능성이 높다.
+**어느 판이 맞는지 모르면 둘 다 출력해서 팔에 대 본다.** 그리퍼의 지지 브래킷(`01_Rail_Bracket.step`)이 신판으로 바뀌었고, 마운트는 그 직전에 바뀌었다. 팔이 그 전에 만들어졌으면 구판, 그 뒤면 현재판이 맞을 가능성이 높다.
 
 저장소에 있던 공식 STL은 열린 모서리가 117개 있어서 쓰지 않았다. 이 폴더의 STL은 STEP에서 새로 만든 것이고 틈이 없다(선 오차 0.03mm).
 
 ## 출처와 라이선스
 
-- 원본: [Seeed-Projects/reBot-DevArm](https://github.com/Seeed-Projects/reBot-DevArm/tree/main/hardware/camera-mounts)의 `hardware/camera-mounts/b601-camera-mounts/D435_Gemini2_Mount.step` (커밋 `875f274`, 2026-10-08)
-- 구판 원본: 같은 폴더의 `V1/D435_Gemini2_Mount.step` (커밋 `008f5c1`, 2026-11-11)
+- 원본: [Seeed-Projects/reBot-DevArm](https://github.com/Seeed-Projects/reBot-DevArm/tree/main/hardware/camera-mounts)의 `hardware/camera-mounts/b601-camera-mounts/D435_Gemini2_Mount.step` (커밋 `875f274`)
+- 구판 원본: 같은 폴더의 `V1/D435_Gemini2_Mount.step` (커밋 `008f5c1`)
 - 라이선스: CERN-OHL-W-2.0. 이 폴더의 STL은 원본 STEP을 형식만 바꾼 것이다.
 - 그림 두 장도 같은 저장소에서 가져왔다.
 
@@ -49,7 +49,7 @@ Seeed가 파는 키트의 구성품 기준이다.
 1. 지지 브래킷의 그 자리 두께가 약 20mm인가 (마운트 집게 간격 20.4mm)
 2. 그 자리 위아래 면에 작은 나사 구멍이 22mm 간격으로 2개씩 있는가 (CAD에서는 지름 2.7mm)
 
-맞지 않으면 2026-09-18 이전 설계의 팔일 수 있다. 그때는 구판(`D435_Gemini2_Mount_V1.stl`)을 쓴다.
+맞지 않으면 구판 브래킷 설계의 팔일 수 있다. 그때는 구판(`D435_Gemini2_Mount_V1.stl`)을 쓴다.
 
 ### 구판(V1)은 다는 방식이 다르다
 

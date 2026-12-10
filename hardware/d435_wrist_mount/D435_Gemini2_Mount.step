@@ -2,8 +2,8 @@ ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION (( 'STEP AP214' ),
     '1' );
-FILE_NAME ('332000146,腕部摄像头支架_D435_gemini_mount-dyx0922.STEP',
-    '2026-09-22T09:19:01',
+FILE_NAME ('332000146,腕部摄像头支架_D435_gemini_mount-dyx.STEP',
+    '',
     ( '' ),
     ( '' ),
     'SwSTEP 2.0',

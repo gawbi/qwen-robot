@@ -1,4 +1,4 @@
-"""M0 환경 점검. 키나 base URL을 바꾼 뒤에는(대회 당일 포함) 이것부터 돌린다.
+"""M0 환경 점검. 키나 base URL을 바꾼 뒤에는 이것부터 돌린다.
 
 사용: python -m scripts.check_env [--camera]
   --camera  Qwen-VL 점검에 단색 그림 대신 실제 카메라 사진을 쓴다.

@@ -14,7 +14,7 @@ QWEN_PLAN_MODEL = os.getenv("QWEN_PLAN_MODEL", "")
 QWEN_FLASH_MODEL = os.getenv("QWEN_FLASH_MODEL", "")
 QWEN_VL_MODEL = os.getenv("QWEN_VL_MODEL", "")
 QWEN_JSON_MODE = os.getenv("QWEN_JSON_MODE", "json_schema")
-# thinking을 끄는 인자. 제공자마다 다르다. 안 끄면 계획 한 번에 20초 넘게 걸린다 (2026-12-07 측정)
+# thinking을 끄는 인자. 제공자마다 다르다. 안 끄면 계획 한 번에 20초 넘게 걸린다 (측정값)
 QWEN_EXTRA_BODY = json.loads(os.getenv("QWEN_EXTRA_BODY", '{"enable_thinking": false}'))
 # logs/에 기록된 Qwen 토큰 합이 이 값을 넘으면 Qwen을 더 부르지 않는다 (비용 상한)
 QWEN_TOKEN_BUDGET = int(os.getenv("QWEN_TOKEN_BUDGET", "2000000"))
@@ -45,3 +45,8 @@ AGORA_APP_CERTIFICATE = os.getenv("AGORA_APP_CERTIFICATE", "")
 LLM_SERVER_API_KEY = os.getenv("LLM_SERVER_API_KEY", "")
 # 비워 두면 음성을 켤 때 ngrok을 띄우고 그 주소를 쓴다
 PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "")
+
+# 평가(eval/run_eval.py)에서만 쓰는 비교용 Claude. 런타임은 Qwen만 쓴다. 비워 두면 Claude 방식은 건너뛴다
+EVAL_CLAUDE_API_KEY = os.getenv("EVAL_CLAUDE_API_KEY", "")
+EVAL_CLAUDE_BASE_URL = os.getenv("EVAL_CLAUDE_BASE_URL", "")
+EVAL_CLAUDE_MODEL = os.getenv("EVAL_CLAUDE_MODEL", "")

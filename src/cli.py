@@ -5,7 +5,7 @@ python -m src.cli --once "A인데 아침약 줘"   한 번만
 """
 import argparse
 
-from src import config
+from src import config, logger
 from src.server import handle
 
 
@@ -23,6 +23,7 @@ def main():
     ap.add_argument("--once", help="이 문장 하나만 처리하고 끝낸다")
     args = ap.parse_args()
     print(f"[모드] QWEN={config.QWEN_MODE} AUTORAG={config.AUTORAG_MODE} ROBOT={config.ROBOT_MODE} CAMERA={config.CAMERA_MODE}")
+    logger.echo_calls()  # Qwen과 AutoRAG를 부를 때마다 한 줄씩 보여 준다
     if args.once:
         show(handle(args.once))
         return

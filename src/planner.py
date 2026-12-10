@@ -32,9 +32,9 @@ def parse_command(text: str) -> dict:
     shortcut: 키워드로만 뽑는다. 규칙 변경 같은 다른 의도는 M5에서 Qwen 분류를 더한다."""
     if any(w in text.lower() for w in STOP_WORDS):
         return {"intent": "stop", "person": None, "time": None}
-    # 이름이 영문 한 글자(A, B)라서 영문 단어 안에 든 글자는 이름으로 보지 않는다
+    # 이름이 영문 한 글자(A, B)라서 영문 단어 안에 든 글자는 이름으로 보지 않는다. '할머니' 같은 부르는 말도 같은 식으로 찾는다
     found = [pid for pid, p in load_rules().items()
-             if re.search(rf"(?<![A-Za-z]){re.escape(p['name'])}(?![A-Za-z])", text, re.I)]
+             if any(re.search(rf"(?<![A-Za-z]){re.escape(c)}(?![A-Za-z])", text, re.I) for c in p["calls"])]
     times = [t for t in TIMES if t in text]
     return {"intent": "fetch", "person": found[0] if len(found) == 1 else None,
             "time": times[0] if len(times) == 1 else None}

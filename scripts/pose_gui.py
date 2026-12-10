@@ -25,6 +25,7 @@ from scripts.record_poses import save
 from src import config, logger, robot, vision, voice
 from src.config import ROOT
 from src.knowledge import load_cards
+from src.logger import call_line
 from src.server import handle
 
 PORT = 8765
@@ -97,6 +98,9 @@ class Controller:
 
     def _move(self, kind: str, name: str | None):
         if kind == "follow":
+            if self.leader is None:
+                self.state = "리더 암이 연결되지 않아 따라가기를 할 수 없습니다 (자세 유지)"
+                return
             self.state = "리더 자세로 천천히 가는 중... 리더를 움직이지 마세요"
             self.following = robot.move_to(self.leader.get_action())
             self.state = "리더를 따라가는 중" if self.following else "멈춤 (자세 유지)"
@@ -242,11 +246,13 @@ def make_app(ctl, cam, on_quit) -> FastAPI:
     def calib():
         """칸 판정 기준 패널: 저장된 기준과, 지금 장면이 빈 트레이 사진과 칸마다 얼마나 다른지."""
         ref, f, full = vision.load_settings(), vision.EMPTY_DIR / "empty.jpg", vision.EMPTY_DIR / "full.jpg"
-        diffs = None
+        diffs = shift = None
         if ref.get("rois") and cam.frame is not None and f.exists():
-            diffs = vision.slot_diffs(cam.frame, cv2.imread(str(f)), ref["rois"])
+            empty = cv2.imread(str(f))
+            frame, shift = vision.align(cam.frame, empty, ref["rois"])  # 실제 명령 때와 같은 값을 보여 준다
+            diffs = vision.slot_diffs(frame, empty, ref["rois"])
         return {"has_empty": f.exists(), "rois": ref.get("rois"), "empty_below": ref.get("empty_below"),
-                "full_above": ref.get("full_above"), "diffs": diffs, "at_home": at_home(),
+                "full_above": ref.get("full_above"), "diffs": diffs, "shift": shift, "at_home": at_home(),
                 "has_full": full.exists(), "identity": ref.get("identity", "off"), "frame": [vision.FRAME_W, vision.FRAME_H]}
 
     def at_home() -> bool:  # 칸 판정 값은 관찰 자세에서 찍은 사진 기준이라 그 자세에서만 맞다
@@ -293,7 +299,10 @@ def make_app(ctl, cam, on_quit) -> FastAPI:
             return JSONResponse({"ok": False, "error": "관찰 자세에서만 맞습니다. [관찰 자세로 가기]를 먼저 누르세요"}, status_code=409)
         t = time.perf_counter()
         try:
-            same, tokens, answer, shot = vision.check_identity(cam.frame.copy(), cv2.imread(str(full)), ref["rois"], list(vision.SLOTS))
+            frame = cam.frame.copy()
+            if (vision.EMPTY_DIR / "empty.jpg").exists():
+                frame = vision.align(frame, cv2.imread(str(vision.EMPTY_DIR / "empty.jpg")), ref["rois"])[0]
+            same, tokens, answer, shot = vision.check_identity(frame, cv2.imread(str(full)), ref["rois"], list(vision.SLOTS))
         except Exception as e:  # Qwen 오류도 화면에 보인다
             return JSONResponse({"ok": False, "error": f"Qwen-VL 오류: {e}"}, status_code=502)
         print(f"원래 약통 시험 {shot}: {same} ({answer})", flush=True)
@@ -327,6 +336,8 @@ def make_app(ctl, cam, on_quit) -> FastAPI:
         if rec["run_id"] != live["run_id"]:
             live.update(run_id=rec["run_id"], steps={})
         live["steps"][rec["step"]] = rec
+        if line := call_line(rec, live["steps"]):
+            print(line, flush=True)
     logger.listeners.append(on_step)
 
     @app.get("/voice/state")
@@ -378,7 +389,11 @@ def main():
         raise SystemExit("ROBOT_MODE=real python -m scripts.pose_gui 로 실행한다")
     from lerobot_robot_dual_rebot.teleoperators.so102_b601_leader import SO102B601Leader, SO102B601LeaderConfig
     leader = SO102B601Leader(SO102B601LeaderConfig(port=config.LEADER_PORT, id=config.LEADER_ID))
-    leader.connect()
+    try:
+        leader.connect()
+    except Exception as e:  # 리더 없이도 자세 이동, 보정, 음성은 된다. [리더 따라가기]만 안 된다
+        print(f"리더 암 연결 실패, 리더 없이 시작합니다: {str(e).strip().splitlines()[0]}", flush=True)
+        leader = None
     ctl = Controller(leader)
     worker = threading.Thread(target=ctl.loop, daemon=True)
     worker.start()
@@ -406,7 +421,8 @@ def main():
         print("끝냅니다. 팔이 앉은 자세로 천천히 돌아간 뒤 토크가 꺼집니다. 다 앉을 때까지 전원을 끄지 마세요.")
         robot.disconnect()  # 로봇 정리를 가장 먼저 한다
         cam.close()
-        leader.disconnect()
+        if leader is not None:
+            leader.disconnect()
         print("다 끝났습니다.")
 
 
