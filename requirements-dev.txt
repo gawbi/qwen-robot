@@ -1,0 +1,6 @@
+# 로봇과 LeRobot 없이 테스트와 모의(mock) 흐름만 돌릴 때 쓴다.
+# 실물 환경에서는 opencv, numpy가 LeRobot과 함께 들어오므로 이 파일이 필요 없다.
+-r requirements.txt
+numpy
+opencv-python-headless
+httpx

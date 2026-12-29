@@ -2,6 +2,14 @@
 
 규칙 문서 한 줄을 고치면, 다시 학습하지 않아도 행동이 바뀌는 가정 돌봄 로봇팔.
 
+[![test](https://github.com/gawbi/qwen-robot/actions/workflows/test.yml/badge.svg)](https://github.com/gawbi/qwen-robot/actions/workflows/test.yml)
+
+Build with Qwen: AutoRAG Hackathon(2026-12-10, 코엑스) 아이디어 트랙 우수상.
+
+[![큐웬 로봇 시연 영상 (2분 41초)](https://img.youtube.com/vi/lP3iSZy_QkQ/hqdefault.jpg)](https://www.youtube.com/watch?v=lP3iSZy_QkQ)
+
+시연 영상(2분 41초): <https://www.youtube.com/watch?v=lP3iSZy_QkQ>. 행사장에서 실물 reBot 팔이 약통을 집어 바구니에 넣는 장면, 터미널 기록, 비교 실험 결과가 들어 있다.
+
 "나 할머니야, 아침약 줘"라고 말하면, 말한 사람과 시간대에 맞는 약통을 트레이에서 꺼내 그 사람의 바구니에 넣는다. 누가 언제 어떤 약통을 받는지는 로봇이 학습한 것이 아니라 집안 규칙 문서에 적혀 있다. 로봇은 명령마다 AutoRAG로 그 문서를 찾고, Qwen이 찾은 문서를 근거로 계획을 세우고, 코드가 계획을 규칙과 대조한 뒤에만 움직인다.
 
 ## 비교 실험: AutoRAG + Qwen과 다른 방식
@@ -36,6 +44,20 @@
 - "모델이 도구로 직접 찾아 읽기"는 문서를 주지 않고 `list_docs`, `read_doc` 도구만 준 방식이다. 이 방식에서 Qwen이 틀린 1건은 계획 JSON을 내지 않고 말로 끝낸 경우다.
 
 지시문과 정답은 `eval/instructions.jsonl`, 채점 코드는 `eval/run_eval.py`, 호출마다의 기록과 합친 표는 `eval/results/`에 있다. 다시 재는 방법은 아래 "평가 다시 돌리기"에 있다.
+
+## 로봇 없이 5분 안에 돌려 보기
+
+로봇, 카메라, Qwen 키, AutoRAG가 없어도 모의(mock) 모드로 테스트와 전체 흐름을 확인할 수 있다. Python 3.12에서 확인했다.
+
+```bash
+git clone https://github.com/gawbi/qwen-robot && cd qwen-robot
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest tests -q        # 90개 통과, 4개 건너뜀(실물 로봇과 화면이 필요한 것)
+QWEN_MODE=mock AUTORAG_MODE=mock python -m src.cli --once "A인데 아침약 줘"
+```
+
+마지막 명령은 검색, 계획, 검증, 실행을 한 줄씩 찍는다. 모의 모드의 계획은 규칙 표에서 바로 만든 정답이라, Qwen의 판단을 보는 것이 아니라 흐름과 검증기를 확인하는 용도다. 같은 두 단계를 GitHub Actions(`.github/workflows/test.yml`)가 푸시마다 돌린다.
 
 ## 해결하려는 문제
 

@@ -1,0 +1,30 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - name: 의존성 설치 (로봇, LeRobot 없이)
+        run: pip install -r requirements-dev.txt
+      - name: 테스트 (모의 모드)
+        env:
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
+        run: python -m pytest tests -q -rs
+      - name: 모의 모드로 명령 한 번 돌리기
+        env:
+          QWEN_MODE: mock
+          AUTORAG_MODE: mock
+          ROBOT_MODE: mock
+          CAMERA_MODE: mock
+        run: python -m src.cli --once "A인데 아침약 줘"
